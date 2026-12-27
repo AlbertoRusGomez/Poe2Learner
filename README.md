@@ -11,8 +11,12 @@ No necesitas clonar el repositorio ni instalar Node.js: descarga el ejecutable d
 - **[Descargar Instalador (Poe2Learner-Setup.exe)](https://github.com/AlbertoRusGomez/Poe2Learner/releases/latest/download/Poe2Learner-Setup.exe)** — recomendado (crea acceso directo y conserva tus datos al actualizar).
 - **[Descargar Portable (Poe2Learner-Portable.exe)](https://github.com/AlbertoRusGomez/Poe2Learner/releases/latest/download/Poe2Learner-Portable.exe)** — sin instalación.
 - [Ver todas las versiones y notas de cambios](https://github.com/AlbertoRusGomez/Poe2Learner/releases/latest)
+- [SHA256SUMS.txt](https://github.com/AlbertoRusGomez/Poe2Learner/releases/latest/download/SHA256SUMS.txt) — hashes SHA-256 generados automáticamente por GitHub Actions.
 
-> **Aviso de Windows SmartScreen:** Al ser un proyecto personal de código abierto sin certificado de firma digital de pago, Windows puede mostrar el mensaje *«Windows protegió tu PC»* la primera vez que lo abras. Haz clic en **Más información → Ejecutar de todas formas**.
+> **Aviso de Windows SmartScreen y falsos positivos:** Al ser un proyecto de código abierto compilado en GitHub Actions **sin certificado de firma digital de pago**, Windows SmartScreen puede mostrar *«Windows protegió tu PC»* la primera vez que lo abras (**Más información → Ejecutar de todas formas**), y algún motor heurístico de VirusTotal puede marcar 1 falso positivo. Puedes comprobar el código fuente completo aquí mismo y validar el archivo descargado con:
+> ```powershell
+> Get-FileHash .\Poe2Learner-Setup.exe -Algorithm SHA256
+> ```
 
 ---
 

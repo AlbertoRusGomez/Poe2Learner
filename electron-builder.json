@@ -11,6 +11,7 @@
     "dist-electron/**/*",
     "data/**/*",
     "electron/db/schema.sql",
+    "electron/overlay/autoHoverWorker.ps1",
     "package.json"
   ],
   "extraResources": [
@@ -21,6 +22,10 @@
     {
       "from": "electron/db/schema.sql",
       "to": "electron/db/schema.sql"
+    },
+    {
+      "from": "electron/overlay/autoHoverWorker.ps1",
+      "to": "electron/overlay/autoHoverWorker.ps1"
     }
   ],
   "asar": true,
@@ -40,6 +45,7 @@
         "arch": ["x64"]
       }
     ],
+    "icon": "build/icon.png",
     "artifactName": "Poe2Learner-${arch}.${ext}",
     "signAndEditExecutable": false
   },
