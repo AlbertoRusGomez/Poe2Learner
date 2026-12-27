@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "author": "AlbertoRusGomez",
+  "homepage": "https://github.com/AlbertoRusGomez/Poe2Learner",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AlbertoRusGomez/Poe2Learner.git"
+  },
   "description": "Poe2Learner: Path of Exile 2 Build Optimizer, Crafting Guide, Market Profit & Live Price Overlay (Electron + React + SQLite)",
   "main": "dist-electron/electron/main.js",
   "scripts": {
