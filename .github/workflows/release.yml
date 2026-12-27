@@ -37,8 +37,18 @@ jobs:
       - name: Build application
         run: npm run build
 
+      - name: Enable PE metadata editing in CI
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("electron-builder.json", "utf8"));
+            cfg.win.signAndEditExecutable = true;
+            fs.writeFileSync("electron-builder.json", JSON.stringify(cfg, null, 2));
+          '
+
       - name: Package Windows executables
-        run: npx electron-builder --win --config electron-builder.json -c.win.signAndEditExecutable=true --publish never
+        run: npx electron-builder --win --config electron-builder.json --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
