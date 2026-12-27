@@ -1,0 +1,490 @@
+import type { AiOptimizationPreference } from '@/types/ai';
+import type { CharacterBuild } from '@/types/build';
+import type { AppliedNodeChange } from './buildPatcher';
+import {
+  isNodeUnlockedForBuild,
+  type PassiveTreeData,
+  type PassiveTreeNode,
+} from '../passive-tree/treeData';
+
+const MAX_MAIN_PASSIVE_POINTS = 123;
+const MAX_CHARACTER_LEVEL = 100;
+
+export interface PassiveTreePlanResult {
+  addedNodes: AppliedNodeChange[];
+  removedNodes: AppliedNodeChange[];
+  mode: 'leveling' | 'respec' | 'hybrid';
+  source: 'ai' | 'planner';
+  currentLevel: number;
+  targetLevel: number;
+  currentMainPoints: number;
+  maxMainPoints: number;
+  pointsAvailableByLevel: number;
+  pointsFromLeveling: number;
+  refundsRequired: number;
+  summary: string;
+}
+
+const PREF_KEYWORDS: Record<AiOptimizationPreference, Array<{ pattern: RegExp; weight: number }>> = {
+  survivability: [
+    { pattern: /maximum energy shield/i, weight: 8 },
+    { pattern: /energy shield/i, weight: 5 },
+    { pattern: /maximum life/i, weight: 8 },
+    { pattern: /chaos resistance/i, weight: 9 },
+    { pattern: /evasion rating/i, weight: 4 },
+    { pattern: /armour/i, weight: 3 },
+    { pattern: /recharge|recovery|regen|leech/i, weight: 3 },
+    { pattern: /all elemental resistances|resistance/i, weight: 4 },
+  ],
+  aoe_clear: [
+    { pattern: /area of effect/i, weight: 9 },
+    { pattern: /area damage/i, weight: 7 },
+    { pattern: /herald|explode|shatter|chain|pierce/i, weight: 6 },
+    { pattern: /attack damage|elemental damage|cold damage/i, weight: 3 },
+  ],
+  single_target: [
+    { pattern: /melee damage|attack damage/i, weight: 6 },
+    { pattern: /critical damage bonus|critical hit/i, weight: 7 },
+    { pattern: /bleed|aggravat|ailment|exposure/i, weight: 6 },
+    { pattern: /cold damage|physical damage|elemental damage/i, weight: 4 },
+    { pattern: /attack speed/i, weight: 4 },
+  ],
+  crit_scaling: [
+    { pattern: /critical damage bonus/i, weight: 10 },
+    { pattern: /critical hit chance/i, weight: 8 },
+    { pattern: /critical/i, weight: 5 },
+  ],
+  mapping_speed: [
+    { pattern: /movement speed/i, weight: 10 },
+    { pattern: /attack speed|skill speed/i, weight: 7 },
+    { pattern: /onslaught|frenzy/i, weight: 6 },
+  ],
+  chaos_res: [
+    { pattern: /chaos resistance/i, weight: 14 },
+    { pattern: /chaos/i, weight: 4 },
+    { pattern: /resistance/i, weight: 3 },
+  ],
+  low_budget: [
+    { pattern: /maximum life|energy shield|resistance/i, weight: 5 },
+    { pattern: /attack damage|movement speed/i, weight: 4 },
+  ],
+  endgame_minmax: [
+    { pattern: /critical damage bonus|maximum energy shield|maximum life/i, weight: 7 },
+    { pattern: /chaos resistance|area of effect|attack speed/i, weight: 5 },
+  ],
+};
+
+function scoreNodeForPreferences(
+  node: PassiveTreeNode,
+  preferences: AiOptimizationPreference[],
+  goalText = ''
+): number {
+  const text = `${node.name} ${node.stats.join(' ')}`;
+  let score = node.kind === 'notable' ? 6 : node.kind === 'keystone' ? 4 : 1;
+
+  const activePrefs: AiOptimizationPreference[] =
+    preferences.length > 0 ? preferences : ['survivability', 'single_target'];
+
+  for (const pref of activePrefs) {
+    for (const rule of PREF_KEYWORDS[pref]) {
+      if (rule.pattern.test(text)) {
+        score += rule.weight;
+      }
+    }
+  }
+
+  // Also boost nodes matching explicit Spanish/English words in the AI recommendation or custom goal
+  const goalLower = goalText.toLowerCase();
+  if (/escudo|energy shield|es\b/.test(goalLower) && /energy shield/i.test(text)) score += 9;
+  if (/vida|life/.test(goalLower) && /maximum life/i.test(text)) score += 9;
+  if (/caos|chaos/.test(goalLower) && /chaos resistance/i.test(text)) score += 10;
+  if (/cr[íi]tico|crit/.test(goalLower) && /critical/i.test(text)) score += 8;
+  if (/aoe|[áa]rea/.test(goalLower) && /area of effect|area damage/i.test(text)) score += 9;
+  if (/velocidad|speed/.test(goalLower) && /movement speed|attack speed/i.test(text)) score += 8;
+  if (/evasi[óo]n|evasion/.test(goalLower) && /evasion/i.test(text)) score += 6;
+
+  return score;
+}
+
+function detectBuildWeaponContext(build: CharacterBuild): {
+  hasAnyWeapon: boolean;
+  equippedText: string;
+  hasType: (pattern: RegExp) => boolean;
+} {
+  const weapons = [
+    build.equipment.weapon1,
+    build.equipment.weapon2,
+    build.weaponSets?.set2?.weapon1,
+    build.weaponSets?.set2?.weapon2,
+    build.weaponSets?.set3?.weapon1,
+    build.weaponSets?.set3?.weapon2,
+  ].filter(Boolean);
+
+  const equippedText = weapons
+    .map((w) => `${w!.name} ${w!.baseType}`)
+    .join(' ')
+    .toLowerCase();
+
+  return {
+    hasAnyWeapon: weapons.length > 0,
+    equippedText,
+    hasType: (pattern: RegExp) => pattern.test(equippedText),
+  };
+}
+
+/**
+ * Prevents the planner (and LLM suggestions) from recommending build-breaking nodes
+ * incompatible with the character's equipped weapons (e.g. `Hollow Palm Technique`
+ * on a sword build, or Bow/Wand/Quarterstaff/Shield nodes without that weapon).
+ */
+export function isNodeCompatibleWithBuild(
+  node: PassiveTreeNode,
+  build: CharacterBuild
+): boolean {
+  const text = `${node.name} ${node.stats.join(' ')}`.toLowerCase();
+  const wep = detectBuildWeaponContext(build);
+
+  // Never suggest unarmed / empty-hand keystones or nodes when the build equips a weapon
+  if (
+    wep.hasAnyWeapon &&
+    (node.name.toLowerCase().includes('hollow palm') ||
+      /both of your hand slots are empty|while unarmed|unarmed attacks|no weapon equipped/.test(
+        text
+      ))
+  ) {
+    return false;
+  }
+
+  // Block weapon-specific nodes when the build does not wield that weapon class
+  const weaponChecks: Array<{ nodePattern: RegExp; gearPattern: RegExp }> = [
+    { nodePattern: /\b(with|using|while wielding|for)\s+(?:a\s+)?(?:quarterstaff|quarterstaves)\b/, gearPattern: /quarterstaff/ },
+    { nodePattern: /\b(with|using|while wielding|for)\s+(?:a\s+)?(?:staves|staff)\b/, gearPattern: /\bstaff\b|quarterstaff/ },
+    { nodePattern: /\b(with|using|while wielding|for)\s+(?:a\s+)?(?:bows?)\b|\bquivers?\b/, gearPattern: /\bbow\b|quiver/ },
+    { nodePattern: /\b(with|using|while wielding|for)\s+(?:a\s+)?(?:crossbows?)\b/, gearPattern: /crossbow/ },
+    { nodePattern: /\b(with|using|while wielding|for)\s+(?:a\s+)?(?:wands?)\b/, gearPattern: /\bwand\b/ },
+    { nodePattern: /\b(with|using|while wielding|for)\s+(?:a\s+)?(?:maces?)\b/, gearPattern: /\bmace\b/ },
+    { nodePattern: /\b(with|using|while wielding|for)\s+(?:a\s+)?(?:axes?)\b/, gearPattern: /\baxe\b/ },
+    { nodePattern: /\b(with|using|while wielding|for)\s+(?:a\s+)?(?:swords?)\b/, gearPattern: /\bsword\b/ },
+    { nodePattern: /\b(with|using|while wielding|for)\s+(?:a\s+)?(?:spears?)\b/, gearPattern: /\bspear\b/ },
+    { nodePattern: /\b(with|using|while wielding|for)\s+(?:a\s+)?(?:flails?)\b/, gearPattern: /\bflail\b/ },
+    { nodePattern: /\b(with|using|while holding|while wielding)\s+(?:a\s+)?(?:shields?|bucklers?)\b/, gearPattern: /shield|buckler/ },
+    { nodePattern: /\b(with|using|while holding)\s+(?:a\s+)?(?:focus)\b/, gearPattern: /\bfocus\b/ },
+  ];
+
+  for (const check of weaponChecks) {
+    if (check.nodePattern.test(text) && !wep.hasType(check.gearPattern)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function toNodeChange(node: PassiveTreeNode): AppliedNodeChange {
+  return {
+    id: node.id,
+    name: node.name,
+    kind: node.kind,
+    stats: node.stats.slice(0, 4),
+  };
+}
+
+/**
+ * Finds the best connected unallocated Notable/Keystone path (BFS, max 5 hops) from the
+ * currently allocated passive tree matching the user's preferences & recommendation goal.
+ */
+function findBestConnectedPaths(
+  build: CharacterBuild,
+  treeData: PassiveTreeData,
+  allAllocated: Set<number>,
+  preferences: AiOptimizationPreference[],
+  goalText: string,
+  maxTotalNodes: number
+): PassiveTreeNode[] {
+  const chosenIds = new Set<number>();
+  const addedNodes: PassiveTreeNode[] = [];
+  const workingAllocated = new Set<number>(allAllocated);
+
+  for (let round = 0; round < 2 && addedNodes.length < maxTotalNodes; round += 1) {
+    const parentMap = new Map<number, number | null>();
+    const depthMap = new Map<number, number>();
+    const queue: number[] = [];
+
+    for (const id of workingAllocated) {
+      const node = treeData.nodeMap.get(id);
+      if (!node || node.isMastery) continue;
+      if (node.ascendancyName || node.ascendancyId) continue;
+      queue.push(id);
+      parentMap.set(id, null);
+      depthMap.set(id, 0);
+    }
+
+    const candidates: Array<{ node: PassiveTreeNode; path: PassiveTreeNode[]; efficiency: number }> = [];
+
+    let head = 0;
+    while (head < queue.length) {
+      const currId = queue[head++];
+      const currDepth = depthMap.get(currId) ?? 0;
+      if (currDepth >= 5) continue;
+      const currNode = treeData.nodeMap.get(currId);
+      if (!currNode) continue;
+
+      for (const nextId of currNode.connections) {
+        if (parentMap.has(nextId)) continue;
+        const nextNode = treeData.nodeMap.get(nextId);
+        if (
+          !nextNode ||
+          nextNode.isMastery ||
+          nextNode.isFree ||
+          nextNode.isBlighted ||
+          nextNode.kind === 'start' ||
+          nextNode.kind === 'jewel' ||
+          nextNode.ascendancyName ||
+          nextNode.ascendancyId ||
+          !isNodeCompatibleWithBuild(nextNode, build) ||
+          !isNodeUnlockedForBuild(nextNode, allAllocated, undefined, build.ascendancy)
+        ) {
+          continue;
+        }
+
+        parentMap.set(nextId, currId);
+        depthMap.set(nextId, currDepth + 1);
+        queue.push(nextId);
+
+        // Only auto-target Notables (never auto-pick build-rewriting Keystones via BFS)
+        if (
+          nextNode.kind === 'notable' &&
+          !workingAllocated.has(nextId) &&
+          !chosenIds.has(nextId)
+        ) {
+          // Reconstruct unallocated path from frontier to target
+          const path: PassiveTreeNode[] = [];
+          let trace: number | null | undefined = nextId;
+          while (trace !== null && trace !== undefined && !workingAllocated.has(trace)) {
+            const pNode = treeData.nodeMap.get(trace);
+            if (pNode) path.push(pNode);
+            trace = parentMap.get(trace);
+          }
+          path.reverse();
+
+          if (path.length === 0 || addedNodes.length + path.length > maxTotalNodes) {
+            continue;
+          }
+
+          const rawScore = path.reduce(
+            (acc, n) => acc + scoreNodeForPreferences(n, preferences, goalText),
+            0
+          );
+          const efficiency = rawScore / Math.pow(path.length, 0.72);
+          if (rawScore >= 10) {
+            candidates.push({ node: nextNode, path, efficiency });
+          }
+        }
+      }
+    }
+
+    candidates.sort((a, b) => b.efficiency - a.efficiency);
+    const best = candidates[0];
+    if (!best) break;
+
+    for (const node of best.path) {
+      if (!chosenIds.has(node.id)) {
+        chosenIds.add(node.id);
+        addedNodes.push(node);
+        workingAllocated.add(node.id);
+      }
+    }
+  }
+
+  return addedNodes;
+}
+
+/**
+ * Picks safe, connected leaf nodes from the current MAIN passive tree to refund (marked orange)
+ * without ever disconnecting the tree or touching Ascendancy / Keystone / Jewel sockets / Start nodes.
+ */
+function findSafeRefundLeaves(
+  build: CharacterBuild,
+  treeData: PassiveTreeData,
+  mainAllocated: Set<number>,
+  allAllocated: Set<number>,
+  countNeeded: number,
+  preferences: AiOptimizationPreference[],
+  goalText: string
+): PassiveTreeNode[] {
+  if (countNeeded <= 0) return [];
+
+  const remaining = new Set<number>(mainAllocated);
+  const jewelIds = new Set(Object.keys(build.passiveTree.jewels ?? {}).map(Number));
+  const refunded: PassiveTreeNode[] = [];
+
+  for (let step = 0; step < countNeeded; step += 1) {
+    const leafCandidates: Array<{ node: PassiveTreeNode; keepScore: number }> = [];
+
+    for (const id of remaining) {
+      const node = treeData.nodeMap.get(id);
+      if (!node) continue;
+      if (
+        node.kind === 'start' ||
+        node.kind === 'keystone' ||
+        node.kind === 'jewel' ||
+        node.ascendancyId ||
+        node.ascendancyName ||
+        node.isMastery ||
+        node.isFree ||
+        jewelIds.has(id)
+      ) {
+        continue;
+      }
+
+      // Count active connections inside the remaining allocated graph
+      const activeNeighbors = node.connections.filter(
+        (nid) => remaining.has(nid) || (allAllocated.has(nid) && !mainAllocated.has(nid))
+      );
+      if (activeNeighbors.length > 1) continue;
+
+      // Prefer refunding low-priority normal/small nodes before notables
+      const baseKeep =
+        node.kind === 'notable'
+          ? 25
+          : node.isGenericAttribute
+            ? 2
+            : 5;
+      const prefValue = scoreNodeForPreferences(node, preferences, goalText);
+      leafCandidates.push({ node, keepScore: baseKeep + prefValue });
+    }
+
+    if (leafCandidates.length === 0) break;
+    leafCandidates.sort((a, b) => a.keepScore - b.keepScore);
+    const chosen = leafCandidates[0].node;
+    remaining.delete(chosen.id);
+    refunded.push(chosen);
+  }
+
+  return refunded;
+}
+
+/**
+ * Produces a concrete, guaranteed-connected passive tree upgrade plan that ALWAYS shows
+ * real purple (add) and orange (refund when needed or in immediate respec mode) nodes.
+ */
+export function buildPassiveTreeUpgradePlan(params: {
+  build: CharacterBuild;
+  treeData: PassiveTreeData | null;
+  aiAddedNodes: AppliedNodeChange[];
+  aiRemovedNodes: AppliedNodeChange[];
+  preferences: AiOptimizationPreference[];
+  goalText: string;
+  planMode: 'leveling' | 'respec';
+}): PassiveTreePlanResult | null {
+  const {
+    build,
+    treeData,
+    aiAddedNodes,
+    aiRemovedNodes,
+    preferences,
+    goalText,
+    planMode,
+  } = params;
+
+  const mainSet = new Set<number>(build.passiveTree.allocatedNodeIds);
+  const set1Set = new Set<number>(build.passiveTree.weaponSet1NodeIds ?? []);
+  const set2Set = new Set<number>(build.passiveTree.weaponSet2NodeIds ?? []);
+  const allAllocated = new Set<number>([...mainSet, ...set1Set, ...set2Set]);
+
+  const levelsTo100 = Math.max(0, MAX_CHARACTER_LEVEL - build.level);
+  const freeMainBudget = Math.max(0, MAX_MAIN_PASSIVE_POINTS - mainSet.size);
+  const pointsAvailableByLevel = Math.min(levelsTo100, freeMainBudget);
+
+  // Filter out weapon-incompatible nodes even if the LLM proposed them explicitly
+  let source: 'ai' | 'planner' = 'ai';
+  let addedNodes =
+    treeData && treeData.nodeMap.size > 0
+      ? aiAddedNodes.filter((n) => {
+          const def = treeData.nodeMap.get(n.id);
+          return !def || isNodeCompatibleWithBuild(def, build);
+        })
+      : aiAddedNodes;
+  let removedNodes = aiRemovedNodes;
+
+  if (addedNodes.length === 0 && treeData && treeData.nodeMap.size > 0) {
+    source = 'planner';
+    const maxNewNodes =
+      planMode === 'leveling' && pointsAvailableByLevel > 0
+        ? Math.min(8, Math.max(4, pointsAvailableByLevel))
+        : 6;
+    const foundPath = findBestConnectedPaths(
+      build,
+      treeData,
+      allAllocated,
+      preferences,
+      goalText,
+      maxNewNodes
+    );
+    addedNodes = foundPath.map(toNodeChange);
+  }
+
+  if (addedNodes.length === 0 && removedNodes.length === 0) {
+    return null;
+  }
+
+  const netNeeded = Math.max(0, addedNodes.length - removedNodes.length);
+  let pointsFromLeveling = 0;
+  let refundsRequired = 0;
+
+  if (planMode === 'respec') {
+    refundsRequired = netNeeded;
+  } else {
+    pointsFromLeveling = Math.min(netNeeded, pointsAvailableByLevel);
+    refundsRequired = Math.max(0, netNeeded - pointsFromLeveling);
+  }
+
+  // Fill exact orange refund leaves whenever refunds are required (immediate respec or over level cap)
+  if (refundsRequired > 0 && treeData && treeData.nodeMap.size > 0) {
+    const existingRemoved = new Set(removedNodes.map((n) => n.id));
+    const safeLeaves = findSafeRefundLeaves(
+      build,
+      treeData,
+      mainSet,
+      allAllocated,
+      refundsRequired,
+      preferences,
+      goalText
+    ).filter((n) => !existingRemoved.has(n.id));
+    removedNodes = [...removedNodes, ...safeLeaves.map(toNodeChange)];
+  }
+
+  const actualRefundCount = removedNodes.length;
+  const targetLevel = Math.min(MAX_CHARACTER_LEVEL, build.level + pointsFromLeveling);
+
+  const effectiveMode: PassiveTreePlanResult['mode'] =
+    planMode === 'respec'
+      ? 'respec'
+      : actualRefundCount > 0 && pointsFromLeveling > 0
+        ? 'hybrid'
+        : actualRefundCount > 0
+          ? 'respec'
+          : 'leveling';
+
+  const summary =
+    effectiveMode === 'leveling'
+      ? `Añade +${addedNodes.length} nodo(s) morado(s) usando puntos de subida de nivel (Lvl ${build.level} → ${targetLevel}), sin quitar nodos actuales.`
+      : effectiveMode === 'hybrid'
+        ? `Añade +${addedNodes.length} nodo(s) morado(s): ${pointsFromLeveling} por subir de nivel (hasta Lvl ${targetLevel}) y ${actualRefundCount} quitando los nodo(s) naranja marcados.`
+        : `Plan inmediato a nivel ${build.level}: quita ${actualRefundCount} nodo(s) naranja para liberar puntos y añade los +${addedNodes.length} nodo(s) morado(s).`;
+
+  return {
+    addedNodes,
+    removedNodes,
+    mode: effectiveMode,
+    source,
+    currentLevel: build.level,
+    targetLevel,
+    currentMainPoints: mainSet.size,
+    maxMainPoints: MAX_MAIN_PASSIVE_POINTS,
+    pointsAvailableByLevel,
+    pointsFromLeveling,
+    refundsRequired: actualRefundCount,
+    summary,
+  };
+}

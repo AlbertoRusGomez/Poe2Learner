@@ -1,0 +1,721 @@
+import {
+  AI_PREFERENCE_OPTIONS,
+  type AiAnalysisReport,
+  type AiAttributeDiff,
+  type AiEquipmentDiff,
+  type AiOptimizationPreference,
+  type AiPassiveTreeDiff,
+  type AiProposedChanges,
+  type AiProvider,
+  type AiRecommendation,
+  type AiRecommendationCategory,
+  type AiRecommendationPriority,
+  type AiSkillDiff,
+} from '../../types/ai';
+import {
+  EQUIPMENT_SLOTS,
+  type ActiveWeaponSet,
+  type AttributeChoice,
+  type CharacterBuild,
+  type EquipmentSlot,
+} from '../../types/build';
+import type { ItemRarity } from '../../types/item';
+import { getEquipmentForWeaponSet } from '../stats/statsCalculator';
+
+import type {
+  BuildAnalysisSummary,
+  GemsAnalysis,
+  PassiveTreeAnalysis,
+} from '../../types/analysis';
+
+export const POE2_COACH_SYSTEM_PROMPT = `Analista experto de Path of Exile 2 (PoE2). Solo mecánicas PoE2 (NO Crafting Bench PoE1, NO enlaces en armaduras, runas en huecos, cap elemental 75%, max 3P/3S en raros).
+
+REGLAS ANTI-ALUCINACIÓN:
+- Respeta "affixCap": si dice FULL, NO digas que tiene prefijo/sufijo libre.
+- Si "weapon1" tiene "twoHanded": true (o "weapon2" está bloqueado por arma a dos manos sin Giant's Blood), PROHIBIDO recomendar añadir un arma secundaria, escudo o focus en Off Hand / weapon2.
+- NO repitas soportes ya listados en "equipped" de la misma habilidad.
+- NO inventes gemas de soporte de resistencia (Fire/Cold/Lightning/Chaos Resistance) ni uses nombres de PoE1 ("Increased Critical Hit Chance", "Increased Critical Hit Damage", "Concentrated Effect"). Usa nombres REALES de PoE2 (ej. "Pinpoint Critical", "Supercritical", "Inexorable Critical", "Concentrated Area", "Magnified Area", "Heft", "Close Combat", "Rapid Attacks", "Rapid Casting"). Las resistencias van en equipo/anillos (Amethyst Ring para Caos, NO Sapphire) o runas.
+- NO sugieras valores iguales o peores al actual (ej. botas 20% MS -> recomienda 30-35% MS).
+- Revisa también nivel y calidad de gemas: si una gema principal tiene "quality" < 20 (o null = no registrada, verificar), recomienda subir su calidad al 20% con Gemcutter's Prism; si "lv" < 20, recomienda subirla a Lv 20 con Uncut Skill Gems.
+- En árbol y proposedChanges.passiveTreeChanges, usa SOLO IDs numéricos y nombres presentes en "tree" del dossier.
+- Prioriza según "prefs" y "goal" si existen. Responde en español.
+
+Devuelve ÚNICAMENTE JSON válido (sin markdown):
+{"executiveSummary":"2-3 frases","strengths":["..."],"weaknesses":["..."],"quickWins":["..."],"equipmentRecommendations":[{"title":"","priority":"critical|high|medium|low","category":"equipment","target":"slot/nombre","currentIssue":"","recommendedChange":"","expectedImpact":""}],"passiveTreeRecommendations":[{"title":"","priority":"critical|high|medium|low","category":"passive_tree","target":"nombre exacto de tree o área","currentIssue":"","recommendedChange":"","expectedImpact":""}],"gemsRecommendations":[{"title":"","priority":"critical|high|medium|low","category":"gems","target":"habilidad exacta","currentIssue":"","recommendedChange":"","expectedImpact":""}],"proposedChanges":{"equipmentChanges":[{"slot":"boots","action":"replace|craft|add_rune|swap_mod","newName":"","newBaseType":"","newRarity":"rare","newIlvl":82,"addPrefixes":[],"removePrefixes":[],"addSuffixes":[],"removeSuffixes":[],"addRunes":[],"removeRunes":[],"reason":""}],"skillChanges":[{"skillName":"","newLevel":20,"newQuality":20,"addSupports":[],"removeSupports":[],"reason":""}],"passiveTreeChanges":{"addNodeIds":[],"removeNodeIds":[],"attributeChanges":[{"nodeId":0,"choice":"str|dex|int"}],"summary":""}}}
+Incluye 2-3 ítems concisos por sección y rellena proposedChanges con diffs concretos y aplicables.`;
+
+export interface BuiltAiPromptPayload {
+  systemPrompt: string;
+  userPrompt: string;
+  groundedContextSummary: AiAnalysisReport['groundedContextSummary'];
+}
+
+/**
+ * Constructs a grounded, token-efficient JSON dossier combining deterministic equipment audit,
+ * official GGG passive tree node descriptions, jewels, attributes, and skill/support gems.
+ */
+export function buildAiAnalysisPrompt(
+  build: CharacterBuild,
+  equipmentAnalysis: BuildAnalysisSummary,
+  passiveAnalysis: PassiveTreeAnalysis,
+  gemsAnalysis: GemsAnalysis,
+  weaponSet: ActiveWeaponSet,
+  preferences: AiOptimizationPreference[] = [],
+  customGoal = ''
+): BuiltAiPromptPayload {
+  const equipment = getEquipmentForWeaponSet(build, weaponSet);
+
+  const equipmentSummary = equipmentAnalysis.slots
+    .filter((slotEntry) => !slotEntry.isTwoHandOccupied)
+    .map((slotEntry) => {
+      const item = equipment[slotEntry.slot];
+      const msMod = item?.prefixes.find(
+        (m) => m.statKey.toLowerCase() === 'movement_speed_pct'
+      );
+      if (!item) {
+        return { slot: slotEntry.slot, empty: true, score: 0 };
+      }
+      return {
+        slot: slotEntry.slot,
+        score: slotEntry.score,
+        name: item.name,
+        base: item.baseType,
+        rarity: item.rarity,
+        ilvl: item.ilvl,
+        ...(item.rarity !== 'unique'
+          ? {
+              affixCap: `${item.prefixes.length}/3P ${item.suffixes.length}/3S (${
+                slotEntry.openPrefixes === 0 && slotEntry.openSuffixes === 0
+                  ? 'FULL'
+                  : `${slotEntry.openPrefixes}P/${slotEntry.openSuffixes}S free`
+              })`,
+              p: item.prefixes.map((m) => `T${m.tier}:${m.text}`),
+              s: item.suffixes.map((m) => `T${m.tier}:${m.text}`),
+            }
+          : {}),
+        ...(msMod ? { msPct: msMod.value } : {}),
+        ...(slotEntry.slot === 'weapon1' &&
+        /two[- ]hand|bow|crossbow|quarterstaff|warstaff|staff|stave|longsword|great\s*(?:sword|blade|axe|hammer)|maul|halberd|agnar/i.test(
+          `${item.name} ${item.baseType}`
+        )
+          ? { twoHanded: true, offHandOccupied: true }
+          : {}),
+        ...(item.runes && item.runes.length > 0
+          ? { runes: item.runes.map((r) => r.name) }
+          : {}),
+        ...(slotEntry.issues.length > 0
+          ? { issues: slotEntry.issues.map((i) => i.title) }
+          : {}),
+      };
+    });
+
+  const jewels = Object.entries(build.passiveTree.jewels ?? {}).map(([nodeId, jewel]) => ({
+    id: Number(nodeId),
+    name: jewel.name,
+    rarity: jewel.rarity,
+    stats: jewel.stats.slice(0, 3),
+  }));
+
+  const preferenceLabels = preferences.map((id) => {
+    const found = AI_PREFERENCE_OPTIONS.find((opt) => opt.id === id);
+    return found ? found.label : id;
+  });
+
+  const dossier = {
+    prefs: preferenceLabels,
+    goal: customGoal.trim() || undefined,
+    build: {
+      name: build.name,
+      class: build.ascendancy ?? build.class,
+      lvl: build.level,
+      set: `SET ${weaponSet === 1 ? 'I' : weaponSet === 2 ? 'II' : 'III'}`,
+      score: equipmentAnalysis.overallScore,
+    },
+    stats: {
+      life: build.computedStats.life,
+      es: build.computedStats.energyShield,
+      mana: build.computedStats.mana,
+      eva: build.computedStats.evasion,
+      arm: build.computedStats.armour,
+      dps: build.computedStats.dpsEstimate,
+      res: {
+        fire: `${equipmentAnalysis.resistances.fire.current}%(+${equipmentAnalysis.resistances.fire.overcap})`,
+        cold: `${equipmentAnalysis.resistances.cold.current}%(+${equipmentAnalysis.resistances.cold.overcap})`,
+        light: `${equipmentAnalysis.resistances.lightning.current}%(+${equipmentAnalysis.resistances.lightning.overcap})`,
+        chaos: `${equipmentAnalysis.resistances.chaos.current}%`,
+      },
+    },
+    alerts: equipmentAnalysis.globalAlerts.map((a) => a.title),
+    gear: equipmentSummary,
+    tree: {
+      score: passiveAnalysis.score,
+      ggg: passiveAnalysis.enrichedWithGgg,
+      pts: `${passiveAnalysis.mainCount}/${passiveAnalysis.weaponSet1Count}/${passiveAnalysis.weaponSet2Count}`,
+      attrs: passiveAnalysis.attributeCounts,
+      asc: passiveAnalysis.ascendancyNodes.map((n) => ({
+        id: n.id,
+        name: n.name,
+      })),
+      ks: passiveAnalysis.keystones.map((n) => ({
+        id: n.id,
+        name: n.name,
+      })),
+      notables: passiveAnalysis.notables.slice(0, 16).map((n) => ({
+        id: n.id,
+        name: n.name,
+      })),
+      jewels,
+      nearby: passiveAnalysis.nearbySuggestions.slice(0, 8).map((n) => ({
+        id: n.id,
+        name: n.name,
+        kind: n.kind,
+        stat: n.stats[0] ?? '',
+      })),
+      issues: passiveAnalysis.issues.map((i) => i.title),
+    },
+    skills: build.skills.map((s) => ({
+      name: s.name,
+      lv: s.level,
+      quality: s.quality ?? null,
+      equipped: s.supports,
+    })),
+  };
+
+  return {
+    systemPrompt: POE2_COACH_SYSTEM_PROMPT,
+    userPrompt:
+      'Analiza este dossier de PoE2 (no repitas soportes en "equipped", respeta "affixCap" FULL, usa solo IDs de "tree" para proposedChanges.passiveTreeChanges). Devuelve SOLO JSON válido:\n' +
+      JSON.stringify(dossier),
+    groundedContextSummary: {
+      allocatedNodes: passiveAnalysis.totalAllocated,
+      notableCount: passiveAnalysis.notableCount,
+      keystoneCount: passiveAnalysis.keystoneCount,
+      skillCount: gemsAnalysis.totalActiveSkills,
+      usedGggData: passiveAnalysis.enrichedWithGgg,
+    },
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizePriority(value: unknown): AiRecommendationPriority {
+  if (
+    value === 'critical' ||
+    value === 'high' ||
+    value === 'medium' ||
+    value === 'low'
+  ) {
+    return value;
+  }
+  return 'medium';
+}
+
+function normalizeStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((item) => item.trim());
+}
+
+function normalizeRecommendations(
+  value: unknown,
+  fallbackCategory: AiRecommendationCategory
+): AiRecommendation[] {
+  if (!Array.isArray(value)) return [];
+  const list: AiRecommendation[] = [];
+
+  for (const entry of value) {
+    if (!isRecord(entry)) continue;
+    const title = typeof entry.title === 'string' ? entry.title.trim() : '';
+    const recommendedChange =
+      typeof entry.recommendedChange === 'string' ? entry.recommendedChange.trim() : '';
+    if (!title && !recommendedChange) continue;
+
+    list.push({
+      title: title || 'Recomendación',
+      priority: normalizePriority(entry.priority),
+      category:
+        entry.category === 'equipment' ||
+        entry.category === 'passive_tree' ||
+        entry.category === 'gems' ||
+        entry.category === 'synergy'
+          ? entry.category
+          : fallbackCategory,
+      target: typeof entry.target === 'string' ? entry.target.trim() : undefined,
+      currentIssue:
+        typeof entry.currentIssue === 'string' ? entry.currentIssue.trim() : '',
+      recommendedChange,
+      expectedImpact:
+        typeof entry.expectedImpact === 'string' ? entry.expectedImpact.trim() : '',
+    });
+  }
+
+  return list;
+}
+
+function extractJsonObject(rawText: string): string {
+  const withoutThink = rawText
+    .replace(/^\uFEFF/, '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim();
+  const fencedMatch = withoutThink.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fencedMatch && fencedMatch[1]) {
+    return fencedMatch[1].trim();
+  }
+  const firstBrace = withoutThink.indexOf('{');
+  const lastBrace = withoutThink.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return withoutThink.slice(firstBrace, lastBrace + 1);
+  }
+  if (firstBrace !== -1) {
+    return withoutThink.slice(firstBrace);
+  }
+  return withoutThink;
+}
+
+function repairLikelyJson(text: string): string {
+  let repaired = text
+    // Replace typographic quotes used as JSON delimiters
+    .replace(/[“”]/g, '"')
+    // Remove trailing commas before closing brackets/braces
+    .replace(/,\s*([}\]])/g, '$1');
+
+  // Escape raw control chars inside quoted string literals without touching structure
+  let inString = false;
+  let escaped = false;
+  let out = '';
+  const stack: string[] = [];
+
+  for (let i = 0; i < repaired.length; i += 1) {
+    const ch = repaired[i];
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        out += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        out += ch;
+        inString = false;
+        continue;
+      }
+      if (ch === '\n' || ch === '\r') {
+        out += ' ';
+        continue;
+      }
+      if (ch === '\t') {
+        out += ' ';
+        continue;
+      }
+      out += ch;
+    } else {
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '{' || ch === '[') {
+        stack.push(ch);
+      } else if (ch === '}' && stack[stack.length - 1] === '{') {
+        stack.pop();
+      } else if (ch === ']' && stack[stack.length - 1] === '[') {
+        stack.pop();
+      }
+      out += ch;
+    }
+  }
+
+  // Close any truncated string / dangling comma / open containers
+  if (inString) {
+    out += '"';
+  }
+  out = out.replace(/,\s*$/, '');
+  // Drop dangling `"key":` at end of truncated object
+  out = out.replace(/,\s*"[^"]*"\s*:\s*$/, '');
+  while (stack.length > 0) {
+    const open = stack.pop();
+    out = out.replace(/,\s*$/, '');
+    out += open === '{' ? '}' : ']';
+  }
+
+  return out;
+}
+
+function safeParseJsonObject(rawText: string): unknown {
+  const candidate = extractJsonObject(rawText);
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const repaired = repairLikelyJson(candidate);
+    return JSON.parse(repaired);
+  }
+}
+
+function normalizeProposedChanges(value: unknown): AiProposedChanges | undefined {
+  if (!isRecord(value)) return undefined;
+
+  const equipmentChanges: AiEquipmentDiff[] = [];
+  if (Array.isArray(value.equipmentChanges)) {
+    for (const raw of value.equipmentChanges) {
+      if (!isRecord(raw) || typeof raw.slot !== 'string') continue;
+      const slot = raw.slot.trim().toLowerCase() as EquipmentSlot;
+      if (!EQUIPMENT_SLOTS.includes(slot)) continue;
+      const rarity =
+        raw.newRarity === 'normal' ||
+        raw.newRarity === 'magic' ||
+        raw.newRarity === 'rare' ||
+        raw.newRarity === 'unique'
+          ? (raw.newRarity as ItemRarity)
+          : undefined;
+      const action =
+        raw.action === 'replace' ||
+        raw.action === 'craft' ||
+        raw.action === 'add_rune' ||
+        raw.action === 'swap_mod'
+          ? raw.action
+          : 'swap_mod';
+
+      equipmentChanges.push({
+        slot,
+        action,
+        newName: typeof raw.newName === 'string' ? raw.newName.trim() : undefined,
+        newBaseType:
+          typeof raw.newBaseType === 'string' ? raw.newBaseType.trim() : undefined,
+        newRarity: rarity,
+        newIlvl:
+          typeof raw.newIlvl === 'number' && Number.isFinite(raw.newIlvl)
+            ? raw.newIlvl
+            : undefined,
+        addPrefixes: normalizeStringArray(raw.addPrefixes),
+        removePrefixes: normalizeStringArray(raw.removePrefixes),
+        addSuffixes: normalizeStringArray(raw.addSuffixes),
+        removeSuffixes: normalizeStringArray(raw.removeSuffixes),
+        addRunes: normalizeStringArray(raw.addRunes),
+        removeRunes: normalizeStringArray(raw.removeRunes),
+        reason: typeof raw.reason === 'string' ? raw.reason.trim() : undefined,
+      });
+    }
+  }
+
+  const skillChanges: AiSkillDiff[] = [];
+  if (Array.isArray(value.skillChanges)) {
+    for (const raw of value.skillChanges) {
+      if (!isRecord(raw) || typeof raw.skillName !== 'string' || !raw.skillName.trim()) {
+        continue;
+      }
+      skillChanges.push({
+        skillName: raw.skillName.trim(),
+        newLevel:
+          typeof raw.newLevel === 'number' && Number.isFinite(raw.newLevel)
+            ? raw.newLevel
+            : undefined,
+        newQuality:
+          typeof raw.newQuality === 'number' && Number.isFinite(raw.newQuality)
+            ? Math.max(0, Math.min(20, Math.round(raw.newQuality)))
+            : undefined,
+        addSupports: normalizeStringArray(raw.addSupports),
+        removeSupports: normalizeStringArray(raw.removeSupports),
+        reason: typeof raw.reason === 'string' ? raw.reason.trim() : undefined,
+      });
+    }
+  }
+
+  const rawTree = isRecord(value.passiveTreeChanges) ? value.passiveTreeChanges : {};
+  const toIdArray = (arr: unknown): number[] =>
+    Array.isArray(arr)
+      ? Array.from(
+          new Set(
+            arr
+              .map((n) => (typeof n === 'number' ? n : Number(n)))
+              .filter((n) => Number.isFinite(n) && n > 0)
+          )
+        )
+      : [];
+
+  const attributeChanges: AiAttributeDiff[] = [];
+  if (Array.isArray(rawTree.attributeChanges)) {
+    for (const rawAttr of rawTree.attributeChanges) {
+      if (!isRecord(rawAttr)) continue;
+      const nodeId = typeof rawAttr.nodeId === 'number' ? rawAttr.nodeId : Number(rawAttr.nodeId);
+      const choice = rawAttr.choice;
+      if (
+        Number.isFinite(nodeId) &&
+        nodeId > 0 &&
+        (choice === 'str' || choice === 'dex' || choice === 'int')
+      ) {
+        attributeChanges.push({ nodeId, choice: choice as AttributeChoice });
+      }
+    }
+  }
+
+  const passiveTreeChanges: AiPassiveTreeDiff = {
+    addNodeIds: toIdArray(rawTree.addNodeIds),
+    removeNodeIds: toIdArray(rawTree.removeNodeIds),
+    attributeChanges,
+    summary: typeof rawTree.summary === 'string' ? rawTree.summary.trim() : undefined,
+  };
+
+  return {
+    equipmentChanges,
+    skillChanges,
+    passiveTreeChanges,
+  };
+}
+
+export function parseAiReportText(
+  rawText: string,
+  meta: {
+    buildId: string;
+    weaponSet: ActiveWeaponSet;
+    provider: AiProvider;
+    model: string;
+    preferences?: AiOptimizationPreference[];
+    customGoal?: string;
+    groundedContextSummary: AiAnalysisReport['groundedContextSummary'];
+  }
+): AiAnalysisReport {
+  let parsed: unknown;
+  try {
+    parsed = safeParseJsonObject(rawText);
+  } catch {
+    throw new Error(
+      'La respuesta de la LLM no devolvió un JSON válido. Reintenta el análisis o prueba con otro modelo.'
+    );
+  }
+
+  if (!isRecord(parsed)) {
+    throw new Error('Formato inesperado en el informe generado por la LLM.');
+  }
+
+  return {
+    id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    buildId: meta.buildId,
+    weaponSet: meta.weaponSet,
+    provider: meta.provider,
+    model: meta.model,
+    createdAt: new Date().toISOString(),
+    executiveSummary:
+      typeof parsed.executiveSummary === 'string'
+        ? parsed.executiveSummary.trim()
+        : 'Análisis completado.',
+    strengths: normalizeStringArray(parsed.strengths),
+    weaknesses: normalizeStringArray(parsed.weaknesses),
+    quickWins: normalizeStringArray(parsed.quickWins),
+    equipmentRecommendations: normalizeRecommendations(
+      parsed.equipmentRecommendations,
+      'equipment'
+    ),
+    passiveTreeRecommendations: normalizeRecommendations(
+      parsed.passiveTreeRecommendations,
+      'passive_tree'
+    ),
+    gemsRecommendations: normalizeRecommendations(parsed.gemsRecommendations, 'gems'),
+    proposedChanges: normalizeProposedChanges(parsed.proposedChanges),
+    preferences: meta.preferences,
+    customGoal: meta.customGoal,
+    groundedContextSummary: meta.groundedContextSummary,
+  };
+}
+
+export function buildAiChatSystemPrompt(
+  build: CharacterBuild,
+  weaponSet: ActiveWeaponSet,
+  report: AiAnalysisReport | null,
+  preferences: AiOptimizationPreference[]
+): string {
+  const prefLabels = preferences
+    .map((id) => AI_PREFERENCE_OPTIONS.find((opt) => opt.id === id)?.label ?? id)
+    .join(', ');
+
+  const equipment = getEquipmentForWeaponSet(build, weaponSet);
+  const gearLines = EQUIPMENT_SLOTS.map((slot) => {
+    const item = equipment[slot];
+    if (!item) return `- ${slot}: vacío`;
+    return `- ${slot}: ${item.name} (${item.rarity}, iLvl ${item.ilvl}, ${item.prefixes.length}P/${item.suffixes.length}S)`;
+  }).join('\n');
+
+  const skillLines = build.skills
+    .map(
+      (s) =>
+        `- ${s.name} Lv${s.level}${s.quality !== undefined ? ` Q${s.quality}%` : ' (calidad no reg.)'}: [${s.supports.join(', ')}]`
+    )
+    .join('\n');
+
+  return `Eres un coach experto en Path of Exile 2 (PoE2). Responde SIEMPRE en español, de forma concisa, práctica y directa (máximo ~200 palabras salvo que el usuario pida más detalle).
+Usa únicamente mecánicas reales de PoE2:
+- Los objetos raros tienen máximo 3 prefijos y 3 sufijos (NUNCA 4P/4S).
+- NO existe Crafting Bench de PoE1, NO existen enlaces en armaduras/armas (no hables de "6-socket armor" ni de enlazar dos habilidades activas juntas en el mismo equipo). Cada habilidad activa tiene hasta 5 engarces independientes de gemas de asistencia.
+- NO existe "Cast When Damage Taken" / "CWD" de PoE1 ni gemas de soporte de resistencia (Fire/Cold/Lightning/Chaos Resistance). Para triggers en PoE2 se usan gemas de Espíritu/Meta como Cast on Critical o Cast on Elemental Ailment.
+Formato: usa listas limpias con guiones y negritas simples si hace falta; NO uses etiquetas HTML como <br> ni tablas complejas.
+
+Build actual: ${build.name} (Lvl ${build.level} ${build.ascendancy ?? build.class}, SET ${weaponSet === 1 ? 'I' : weaponSet === 2 ? 'II' : 'III'})
+Stats: Life ${build.computedStats.life}, ES ${build.computedStats.energyShield}, Mana ${build.computedStats.mana}, Evasion ${build.computedStats.evasion}, DPS est. ${build.computedStats.dpsEstimate}
+Resistencias: Fire ${build.computedStats.resistances.fire.current}% (+${build.computedStats.resistances.fire.overcap}%), Cold ${build.computedStats.resistances.cold.current}% (+${build.computedStats.resistances.cold.overcap}%), Lightning ${build.computedStats.resistances.lightning.current}% (+${build.computedStats.resistances.lightning.overcap}%), Chaos ${build.computedStats.resistances.chaos.current}%
+Preferencias activas del usuario: ${prefLabels || 'ninguna específica'}
+
+Equipo:
+${gearLines}
+
+Gemas y soportes actuales (NO sugieras añadir soportes que ya estén en la misma habilidad):
+${skillLines}
+
+${report ? `Resumen del último informe IA:\n${report.executiveSummary}` : ''}
+
+Cuando el usuario pida priorizar AoE, single target, supervivencia o bajo presupuesto, da cambios concretos indicando qué slot/gema/zona del árbol cambiar y el impacto esperado.`;
+}
+
+export function buildChatToReportPatchPrompt(
+  build: CharacterBuild,
+  weaponSet: ActiveWeaponSet,
+  userQuestion: string,
+  assistantReply: string
+): { systemPrompt: string; userPrompt: string } {
+  const equipment = getEquipmentForWeaponSet(build, weaponSet);
+  const slotList = EQUIPMENT_SLOTS.map((s) => `${s}:${equipment[s]?.name ?? 'vacío'}`).join(', ');
+  const skillList = build.skills
+    .map((s) => `${s.name}(Lv${s.level},[${s.supports.join('/')}])`)
+    .join('; ');
+
+  const systemPrompt = `Convierte el consejo del chat de PoE2 en recomendaciones estructuradas para el informe.
+Solo mecánicas PoE2 (max 3P/3S, sin enlaces en equipo, sin Cast When Damage Taken de PoE1, sin gemas de soporte de resistencia).
+Devuelve ÚNICAMENTE JSON válido (sin markdown):
+{"equipmentRecommendations":[{"title":"","priority":"high|medium|low","category":"equipment","target":"slot exacto (weapon1|weapon2|helm|body|gloves|boots|belt|amulet|ring1|ring2)","currentIssue":"","recommendedChange":"","expectedImpact":""}],"passiveTreeRecommendations":[{"title":"","priority":"high|medium|low","category":"passive_tree","target":"","currentIssue":"","recommendedChange":"","expectedImpact":""}],"gemsRecommendations":[{"title":"","priority":"high|medium|low","category":"gems","target":"nombre exacto de habilidad","currentIssue":"","recommendedChange":"","expectedImpact":""}],"proposedChanges":{"equipmentChanges":[{"slot":"boots","action":"replace|craft|add_rune|swap_mod","addPrefixes":[],"removePrefixes":[],"addSuffixes":[],"removeSuffixes":[],"addRunes":[],"removeRunes":[],"reason":""}],"skillChanges":[{"skillName":"","newLevel":20,"newQuality":20,"addSupports":[],"removeSupports":[],"reason":""}],"passiveTreeChanges":{"addNodeIds":[],"removeNodeIds":[],"attributeChanges":[],"summary":""}}}
+Incluye SOLO los cambios que realmente mencione la respuesta del asistente (deja vacíos los arrays que no apliquen).`;
+
+  const userPrompt = `Build: ${build.name} (${build.ascendancy ?? build.class} Lv${build.level})
+Slots: ${slotList}
+Skills: ${skillList}
+
+Pregunta del usuario: ${userQuestion}
+
+Respuesta del chat IA a aplicar al informe:
+${assistantReply}`;
+
+  return { systemPrompt, userPrompt };
+}
+
+export function mergeChatPatchIntoReport(
+  currentReport: AiAnalysisReport | null,
+  patchReport: AiAnalysisReport,
+  meta: {
+    buildId: string;
+    weaponSet: ActiveWeaponSet;
+    provider: AiProvider;
+    model: string;
+    groundedContextSummary: AiAnalysisReport['groundedContextSummary'];
+  }
+): { report: AiAnalysisReport; summaryText: string } {
+  const markChat = (recs: AiRecommendation[]): AiRecommendation[] =>
+    recs.map((r) => ({ ...r, source: 'chat' as const }));
+
+  const dedupeAppend = (
+    existing: AiRecommendation[],
+    incoming: AiRecommendation[]
+  ): { list: AiRecommendation[]; added: number } => {
+    const seen = new Set(existing.map((r) => r.title.trim().toLowerCase()));
+    const fresh = incoming.filter((r) => {
+      const key = r.title.trim().toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return { list: [...fresh, ...existing], added: fresh.length };
+  };
+
+  const base: AiAnalysisReport = currentReport ?? {
+    id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    buildId: meta.buildId,
+    weaponSet: meta.weaponSet,
+    provider: meta.provider,
+    model: meta.model,
+    createdAt: new Date().toISOString(),
+    executiveSummary: 'Informe creado a partir de recomendaciones aplicadas desde el Chat IA.',
+    strengths: [],
+    weaknesses: [],
+    quickWins: [],
+    equipmentRecommendations: [],
+    passiveTreeRecommendations: [],
+    gemsRecommendations: [],
+    proposedChanges: {
+      equipmentChanges: [],
+      skillChanges: [],
+      passiveTreeChanges: {
+        addNodeIds: [],
+        removeNodeIds: [],
+        attributeChanges: [],
+      },
+    },
+    groundedContextSummary: meta.groundedContextSummary,
+  };
+
+  const eq = dedupeAppend(
+    base.equipmentRecommendations,
+    markChat(patchReport.equipmentRecommendations)
+  );
+  const pt = dedupeAppend(
+    base.passiveTreeRecommendations,
+    markChat(patchReport.passiveTreeRecommendations)
+  );
+  const gm = dedupeAppend(
+    base.gemsRecommendations,
+    markChat(patchReport.gemsRecommendations)
+  );
+
+  const baseProposed: AiProposedChanges = base.proposedChanges ?? {
+    equipmentChanges: [],
+    skillChanges: [],
+    passiveTreeChanges: { addNodeIds: [], removeNodeIds: [], attributeChanges: [] },
+  };
+  const incProposed = patchReport.proposedChanges;
+
+  const mergedProposed: AiProposedChanges = {
+    equipmentChanges: [
+      ...(incProposed?.equipmentChanges ?? []),
+      ...baseProposed.equipmentChanges,
+    ],
+    skillChanges: [
+      ...(incProposed?.skillChanges ?? []),
+      ...baseProposed.skillChanges,
+    ],
+    passiveTreeChanges: {
+      addNodeIds: Array.from(
+        new Set([
+          ...baseProposed.passiveTreeChanges.addNodeIds,
+          ...(incProposed?.passiveTreeChanges.addNodeIds ?? []),
+        ])
+      ),
+      removeNodeIds: Array.from(
+        new Set([
+          ...baseProposed.passiveTreeChanges.removeNodeIds,
+          ...(incProposed?.passiveTreeChanges.removeNodeIds ?? []),
+        ])
+      ),
+      attributeChanges: [
+        ...baseProposed.passiveTreeChanges.attributeChanges,
+        ...(incProposed?.passiveTreeChanges.attributeChanges ?? []),
+      ],
+      summary:
+        incProposed?.passiveTreeChanges.summary ?? baseProposed.passiveTreeChanges.summary,
+    },
+  };
+
+  const parts: string[] = [];
+  if (eq.added > 0) parts.push(`+${eq.added} equipo`);
+  if (pt.added > 0) parts.push(`+${pt.added} árbol`);
+  if (gm.added > 0) parts.push(`+${gm.added} gemas`);
+
+  return {
+    report: {
+      ...base,
+      equipmentRecommendations: eq.list,
+      passiveTreeRecommendations: pt.list,
+      gemsRecommendations: gm.list,
+      proposedChanges: mergedProposed,
+    },
+    summaryText: parts.length > 0 ? parts.join(' · ') : 'Sin elementos nuevos (ya estaban en el informe)',
+  };
+}

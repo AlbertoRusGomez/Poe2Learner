@@ -1,0 +1,58 @@
+{
+  "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
+  "appId": "com.poe2widget.optimizer",
+  "productName": "PoE2 Optimizer",
+  "copyright": "Copyright © 2026 PoE2 Optimizer",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "dist-electron/**/*",
+    "data/**/*",
+    "electron/db/schema.sql",
+    "package.json"
+  ],
+  "extraResources": [
+    {
+      "from": "data",
+      "to": "data"
+    },
+    {
+      "from": "electron/db/schema.sql",
+      "to": "electron/db/schema.sql"
+    }
+  ],
+  "asar": true,
+  "asarUnpack": [
+    "**/*.node",
+    "node_modules/better-sqlite3/**/*"
+  ],
+  "npmRebuild": true,
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "${productName}-${version}-${arch}.${ext}",
+    "signAndEditExecutable": false
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "PoE2 Optimizer",
+    "artifactName": "PoE2-Optimizer-Setup-${version}.exe",
+    "deleteAppDataOnUninstall": false
+  },
+  "portable": {
+    "artifactName": "PoE2-Optimizer-Portable-${version}.exe"
+  }
+}

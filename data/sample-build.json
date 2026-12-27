@@ -1,0 +1,378 @@
+{
+  "id": "agnar-assassin-eviscerate-1-0",
+  "name": "Agnar Assassin Eviscerate",
+  "class": "Shadow",
+  "ascendancy": "Assassin",
+  "level": 92,
+  "passiveTree": {
+    "allocatedNodeIds": [
+      44683, 5162, 10364, 42857, 7576, 33866, 49220, 21336, 62984, 15975,
+      48198, 40068, 32683, 53149, 24647, 56045, 11604, 17088, 16387, 24958,
+      41877, 33463, 49996, 32183, 12253, 41017, 14262, 15671, 48773, 41873,
+      55995, 57970, 21537, 44776, 1841, 9405, 59720, 27705, 2582, 48116,
+      34015, 24287, 24786, 30657, 38463, 20952, 34201, 24922, 18923, 61976,
+      2200, 35689, 34543, 17118, 5305, 3431, 43082, 14658, 26598, 33366,
+      10944, 55193, 19880, 11472, 40270, 144, 61246, 64213, 12611, 31683,
+      58593, 18314, 60239, 49356, 9050, 37691, 56453, 51741, 57821, 26034,
+      42805, 56838, 34324, 16705, 42379, 3463, 4328, 44628, 20820, 40166,
+      32399, 22613, 52971, 24165, 8908, 13711, 30562, 17367, 53941, 38676,
+      27910, 53938, 36931, 49159, 12799, 36460, 29307, 43404, 1053, 33215,
+      20159
+    ],
+    "weaponSet1NodeIds": [
+      9005, 10201, 23209, 24344, 25971, 27078, 29530, 35604, 44974, 45012,
+      48549, 50635, 52501, 53150, 53835, 60700, 64462
+    ],
+    "weaponSet2NodeIds": [
+      13341, 18451, 21280, 28050, 28258, 29517, 30047, 32701, 36927, 36976,
+      44756, 45390, 59064, 60505, 63255, 63830, 65009
+    ],
+    "attributeSelections": {
+      "24647": "dex",
+      "56045": "dex",
+      "17088": "int",
+      "24958": "dex",
+      "41877": "dex",
+      "12253": "dex",
+      "48773": "dex",
+      "48116": "dex",
+      "34015": "dex",
+      "24287": "dex",
+      "24786": "dex",
+      "30657": "dex",
+      "38463": "dex",
+      "18923": "dex",
+      "26598": "dex",
+      "33366": "dex",
+      "51741": "int",
+      "57821": "dex",
+      "16705": "int",
+      "4328": "int"
+    },
+    "jewels": {
+      "22613": {
+        "name": "From Nothing",
+        "rarity": "unique",
+        "baseType": "Diamond",
+        "radius": "Small",
+        "enablesDisconnected": false,
+        "stats": [
+          "Passives in Radius of Keystone can be Allocated without being connected to your tree"
+        ],
+        "flavourText": "They clawed their way up from the agonising depths of nonexistence, breathing deep with joy the exquisite light of meaning."
+      },
+      "31683": {
+        "name": "Sapphire",
+        "rarity": "rare",
+        "baseType": "Sapphire",
+        "stats": [
+          "(10-14)% increased maximum Energy Shield",
+          "(8-12)% increased Elemental Damage",
+          "(1-2)% increased Intelligence",
+          "Recover (1-2)% of maximum Mana on Kill"
+        ]
+      }
+    },
+    "masterySelections": {}
+  },
+  "equipment": {
+    "weapon1": {
+      "id": "item-wep-1",
+      "name": "Agnar",
+      "baseType": "Unique Two-Hand Sword",
+      "rarity": "unique",
+      "ilvl": 80,
+      "slot": "weapon1",
+      "maxRuneSockets": 2,
+      "runes": [
+        { "name": "Iron Rune", "effect": "20% increased Physical Damage" },
+        { "name": "Glacial Rune", "effect": "Adds 6 to 10 Cold Damage" }
+      ],
+      "implicits": [],
+      "prefixes": [],
+      "suffixes": []
+    },
+    "weapon2": null,
+    "helm": {
+      "id": "item-hlm-1",
+      "name": "Ancestral Tiara",
+      "baseType": "Ancestral Tiara",
+      "rarity": "rare",
+      "ilvl": 80,
+      "slot": "helm",
+      "maxRuneSockets": 1,
+      "runes": [
+        { "name": "Desert Rune", "effect": "+12% to Fire Resistance" }
+      ],
+      "implicits": [],
+      "prefixes": [
+        { "id": "hlm-p1", "text": "+120 to maximum Life", "statKey": "flat_life", "tier": 1, "value": 120, "tags": ["life"] },
+        { "id": "hlm-p2", "text": "+42 to maximum Energy Shield", "statKey": "local_flat_es", "tier": 2, "value": 42, "tags": ["energy_shield"] },
+        { "id": "hlm-p3", "text": "92% increased Energy Shield", "statKey": "local_es_pct", "tier": 1, "value": 92, "tags": ["energy_shield"] }
+      ],
+      "suffixes": [
+        { "id": "hlm-s1", "text": "+36% to Fire Resistance", "statKey": "fire_resistance", "tier": 2, "value": 36, "tags": ["fire", "resistance"] },
+        { "id": "hlm-s2", "text": "+21 to Intelligence", "statKey": "intelligence", "tier": 3, "value": 21, "tags": ["attribute"] },
+        { "id": "hlm-s3", "text": "27% increased Critical Hit Chance", "statKey": "crit_chance_pct", "tier": 2, "value": 27, "tags": ["critical"] }
+      ]
+    },
+    "body": {
+      "id": "item-bod-1",
+      "name": "Reckoner Jacket",
+      "baseType": "Reckoner Jacket",
+      "rarity": "rare",
+      "ilvl": 80,
+      "slot": "body",
+      "maxRuneSockets": 2,
+      "runes": [
+        { "name": "Iron Rune", "effect": "20% increased Armour, Evasion and Energy Shield" },
+        { "name": "Body Rune", "effect": "+25 to maximum Life" }
+      ],
+      "implicits": [],
+      "prefixes": [
+        { "id": "bod-p1", "text": "+52 to maximum Energy Shield", "statKey": "local_flat_es", "tier": 2, "value": 52, "tags": ["energy_shield"] },
+        { "id": "bod-p2", "text": "+175 to Evasion Rating", "statKey": "local_flat_evasion", "tier": 2, "value": 175, "tags": ["evasion"] },
+        { "id": "bod-p3", "text": "101% increased Evasion and Energy Shield", "statKey": "local_evasion_es_pct", "tier": 1, "value": 101, "tags": ["evasion", "energy_shield"] }
+      ],
+      "suffixes": [
+        { "id": "bod-s1", "text": "+36% to Cold Resistance", "statKey": "cold_resistance", "tier": 2, "value": 36, "tags": ["cold", "resistance"] },
+        { "id": "bod-s2", "text": "+36% to Lightning Resistance", "statKey": "lightning_resistance", "tier": 2, "value": 36, "tags": ["lightning", "resistance"] }
+      ]
+    },
+    "gloves": {
+      "id": "item-glv-1",
+      "name": "Essentia Sanguis",
+      "baseType": "Unique Gloves",
+      "rarity": "unique",
+      "ilvl": 80,
+      "slot": "gloves",
+      "maxRuneSockets": 1,
+      "runes": [
+        { "name": "Rebirth Rune", "effect": "Gain 20 Life per Enemy Killed" }
+      ],
+      "implicits": [],
+      "prefixes": [],
+      "suffixes": []
+    },
+    "boots": {
+      "id": "item-bot-1",
+      "name": "Daggerfoot Shoes",
+      "baseType": "Daggerfoot Shoes",
+      "rarity": "rare",
+      "ilvl": 80,
+      "slot": "boots",
+      "maxRuneSockets": 1,
+      "runes": [
+        { "name": "Stone Rune", "effect": "+40 to Stun Threshold" }
+      ],
+      "implicits": [],
+      "prefixes": [
+        { "id": "bot-p1", "text": "20% increased Movement Speed", "statKey": "movement_speed_pct", "tier": 3, "value": 20, "tags": ["speed"] },
+        { "id": "bot-p2", "text": "33% increased Evasion and Energy Shield", "statKey": "local_evasion_es_pct", "tier": 4, "value": 33, "tags": ["evasion", "energy_shield"] },
+        { "id": "bot-p3", "text": "+8 to Stun Threshold", "statKey": "stun_threshold", "tier": 4, "value": 8, "tags": ["defence"] }
+      ],
+      "suffixes": [
+        { "id": "bot-s1", "text": "+31% to Fire Resistance", "statKey": "fire_resistance", "tier": 3, "value": 31, "tags": ["fire", "resistance"] },
+        { "id": "bot-s2", "text": "+36% to Cold Resistance", "statKey": "cold_resistance", "tier": 2, "value": 36, "tags": ["cold", "resistance"] },
+        { "id": "bot-s3", "text": "56% reduced Chill Duration on you", "statKey": "chill_duration_pct", "tier": 2, "value": -56, "tags": ["ailment"] }
+      ]
+    },
+    "amulet": {
+      "id": "item-amu-1",
+      "name": "Gold Amulet",
+      "baseType": "Gold Amulet",
+      "rarity": "rare",
+      "ilvl": 80,
+      "slot": "amulet",
+      "implicits": [],
+      "prefixes": [
+        { "id": "amu-p1", "text": "21% increased Evasion Rating", "statKey": "evasion_pct", "tier": 2, "value": 21, "tags": ["evasion"] },
+        { "id": "amu-p2", "text": "45% increased maximum Energy Shield", "statKey": "es_pct", "tier": 1, "value": 45, "tags": ["energy_shield"] },
+        { "id": "amu-p3", "text": "20% increased Global Armour, Evasion and Energy Shield", "statKey": "global_defences_pct", "tier": 2, "value": 20, "tags": ["defences"] }
+      ],
+      "suffixes": [
+        { "id": "amu-s1", "text": "+28 to Dexterity", "statKey": "dexterity", "tier": 2, "value": 28, "tags": ["attribute"] },
+        { "id": "amu-s2", "text": "+1 to Level of all Melee Skills", "statKey": "melee_gem_level", "tier": 2, "value": 1, "tags": ["melee", "gem"] },
+        { "id": "amu-s3", "text": "19% of Damage taken Recouped as Mana", "statKey": "damage_recouped_as_mana", "tier": 2, "value": 19, "tags": ["mana"] }
+      ]
+    },
+    "belt": {
+      "id": "item-blt-1",
+      "name": "Headhunter",
+      "baseType": "Heavy Belt",
+      "rarity": "unique",
+      "ilvl": 80,
+      "slot": "belt",
+      "implicits": [],
+      "prefixes": [],
+      "suffixes": []
+    },
+    "ring1": {
+      "id": "item-rng-1",
+      "name": "Amethyst Ring",
+      "baseType": "Amethyst Ring",
+      "rarity": "rare",
+      "ilvl": 80,
+      "slot": "ring1",
+      "implicits": [],
+      "prefixes": [
+        { "id": "r1-p1", "text": "+120 to maximum Life", "statKey": "flat_life", "tier": 1, "value": 120, "tags": ["life"] },
+        { "id": "r1-p2", "text": "Adds 12 to 22 Physical Damage to Attacks", "statKey": "flat_phys_attack", "tier": 2, "value": 17, "tags": ["physical", "attack"] },
+        { "id": "r1-p3", "text": "+105 to maximum Mana", "statKey": "flat_mana", "tier": 2, "value": 105, "tags": ["mana"] }
+      ],
+      "suffixes": [
+        { "id": "r1-s1", "text": "+20% to Chaos Resistance", "statKey": "chaos_resistance", "tier": 3, "value": 20, "tags": ["chaos", "resistance"] },
+        { "id": "r1-s2", "text": "+36% to Lightning Resistance", "statKey": "lightning_resistance", "tier": 2, "value": 36, "tags": ["lightning", "resistance"] },
+        { "id": "r1-s3", "text": "Leech 6% of Physical Attack Damage as Life", "statKey": "life_leech_pct", "tier": 2, "value": 6, "tags": ["life", "leech"] }
+      ]
+    },
+    "ring2": {
+      "id": "item-rng-2",
+      "name": "Amethyst Ring",
+      "baseType": "Amethyst Ring",
+      "rarity": "rare",
+      "ilvl": 80,
+      "slot": "ring2",
+      "implicits": [],
+      "prefixes": [
+        { "id": "r2-p1", "text": "+120 to maximum Life", "statKey": "flat_life", "tier": 1, "value": 120, "tags": ["life"] },
+        { "id": "r2-p2", "text": "+203 to Evasion Rating", "statKey": "evasion_flat", "tier": 2, "value": 203, "tags": ["evasion"] },
+        { "id": "r2-p3", "text": "Adds 21 to 32 Cold damage to Attacks", "statKey": "flat_cold_attack", "tier": 1, "value": 26, "tags": ["cold", "attack"] }
+      ],
+      "suffixes": [
+        { "id": "r2-s1", "text": "+31% to Fire Resistance", "statKey": "fire_resistance", "tier": 3, "value": 31, "tags": ["fire", "resistance"] },
+        { "id": "r2-s2", "text": "+36% to Cold Resistance", "statKey": "cold_resistance", "tier": 2, "value": 36, "tags": ["cold", "resistance"] },
+        { "id": "r2-s3", "text": "+31% to Lightning Resistance", "statKey": "lightning_resistance", "tier": 3, "value": 31, "tags": ["lightning", "resistance"] }
+      ]
+    }
+  },
+  "weaponSets": {
+    "set2": {
+      "weapon1": {
+        "id": "item-wep-set2-1",
+        "name": "Greentusk",
+        "baseType": "Unique One-Hand Sword",
+        "rarity": "unique",
+        "ilvl": 80,
+        "slot": "weapon1",
+        "maxRuneSockets": 2,
+        "runes": [
+          { "name": "Iron Rune", "effect": "20% increased Physical Damage" },
+          { "name": "Storm Rune", "effect": "Adds 1 to 20 Lightning Damage" }
+        ],
+        "implicits": [],
+        "prefixes": [],
+        "suffixes": []
+      },
+      "weapon2": {
+        "id": "item-wep-set2-2",
+        "name": "Greentusk",
+        "baseType": "Unique One-Hand Sword",
+        "rarity": "unique",
+        "ilvl": 80,
+        "slot": "weapon2",
+        "maxRuneSockets": 2,
+        "runes": [
+          { "name": "Iron Rune", "effect": "20% increased Physical Damage" },
+          { "name": "Storm Rune", "effect": "Adds 1 to 20 Lightning Damage" }
+        ],
+        "implicits": [],
+        "prefixes": [],
+        "suffixes": []
+      }
+    }
+  },
+  "skills": [
+    {
+      "name": "Assassin's Mark",
+      "level": 20,
+      "supports": [
+        "Charged Mark",
+        "Persistence",
+        "Inspiration",
+        "Eternal Mark",
+        "Mark of Siphoning"
+      ]
+    },
+    {
+      "name": "Fangs of Agnar",
+      "level": 20,
+      "supports": []
+    },
+    {
+      "name": "Ghost Dance",
+      "level": 20,
+      "supports": ["Ingenuity"]
+    },
+    {
+      "name": "Eviscerate",
+      "level": 20,
+      "supports": [
+        "Ice Bite",
+        "Primal Armament",
+        "Twofold",
+        "Rageforged",
+        "Rakiata's Flow"
+      ]
+    },
+    {
+      "name": "Herald of Ice",
+      "level": 20,
+      "supports": [
+        "Magnified Effect",
+        "Cold Mastery",
+        "Primal Armament",
+        "Cold Infusion"
+      ]
+    },
+    {
+      "name": "Engage",
+      "level": 20,
+      "supports": [
+        "Profusion",
+        "Ancestral Advantage",
+        "Ancestral Call",
+        "Martial Tempo"
+      ]
+    },
+    {
+      "name": "Charge Infusion",
+      "level": 20,
+      "supports": ["Cannibalism"]
+    },
+    {
+      "name": "Infernal Cry",
+      "level": 20,
+      "supports": [
+        "Tireless",
+        "Magnified Effect",
+        "Raging Cry",
+        "Fire Mastery"
+      ]
+    },
+    {
+      "name": "Sandblast",
+      "level": 20,
+      "supports": [
+        "Sandstorm",
+        "Persistence",
+        "Thrill of the Kill",
+        "Culling Strike"
+      ]
+    }
+  ],
+  "computedStats": {
+    "life": 2150,
+    "energyShield": 1680,
+    "mana": 620,
+    "armour": 180,
+    "evasion": 5420,
+    "resistances": {
+      "fire": { "current": 75, "overcap": 23 },
+      "cold": { "current": 75, "overcap": 33 },
+      "lightning": { "current": 75, "overcap": 28 },
+      "chaos": { "current": 20, "overcap": 0 }
+    },
+    "dpsEstimate": 185000
+  }
+}

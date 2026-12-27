@@ -1,0 +1,150 @@
+import type { AffixDefinition } from './affix';
+import type {
+  AiAnalysisReport,
+  AiAnalyzeRequest,
+  AiChatRequest,
+  AiProvider,
+  AiSettingsPublic,
+  AiSettingsUpdate,
+} from './ai';
+import type { BuildAnalysisSummary } from './analysis';
+import type {
+  ActiveWeaponSet,
+  CharacterBuild,
+  EquipmentSlot,
+  SavedBuildSummary,
+} from './build';
+import type { CraftingPlan } from './crafting';
+import type { BaseItemDefinition } from './item';
+import type {
+  OverlaySettings,
+  OverlayStatePayload,
+  PriceCheckResult,
+  TradeLeagueOption,
+} from './priceOverlay';
+
+export type AppSection =
+  | 'character'
+  | 'importer'
+  | 'optimizer'
+  | 'crafting'
+  | 'market'
+  | 'price_overlay';
+
+export interface IpcResult<T> {
+  ok: boolean;
+  data?: T;
+  error?: string;
+}
+
+export interface Pob2EngineStatus {
+  available: boolean;
+  pobPath?: string;
+  luajitPath?: string;
+  reason?: string;
+}
+
+export interface Pob2DpsResult {
+  totalDps: number;
+  skillDps: Record<string, number>;
+  source: 'pob2';
+}
+
+export interface MarketPriceQuote {
+  totalListings: number;
+  minExalted: number;
+  medianExalted: number;
+  minDisplay: string;
+  medianDisplay: string;
+  tradeUrl: string;
+  source: 'live_trade2' | 'cache';
+  checkedAt: string;
+  error?: string;
+}
+
+export interface Pob2LocalBuildEntry {
+  name: string;
+  filePath: string;
+  folder: string;
+  sizeBytes: number;
+  modifiedAt: string;
+  source: 'pob2' | 'game_planner';
+}
+
+export interface Poe2ApiBridge {
+  builds: {
+    list: () => Promise<IpcResult<SavedBuildSummary[]>>;
+    get: (id: string) => Promise<IpcResult<CharacterBuild | null>>;
+    save: (build: CharacterBuild) => Promise<IpcResult<SavedBuildSummary>>;
+    delete: (id: string) => Promise<IpcResult<boolean>>;
+    loadSample: () => Promise<IpcResult<CharacterBuild>>;
+  };
+  db: {
+    getBaseItems: (slot?: EquipmentSlot) => Promise<IpcResult<BaseItemDefinition[]>>;
+    getAffixes: (slot?: EquipmentSlot) => Promise<IpcResult<AffixDefinition[]>>;
+    getStatsCount: () => Promise<
+      IpcResult<{ builds: number; baseItems: number; affixes: number }>
+    >;
+  };
+  analysis: {
+    ping: () => Promise<IpcResult<{ status: string; phase: number }>>;
+    analyze: (
+      build: CharacterBuild,
+      weaponSet?: ActiveWeaponSet
+    ) => Promise<IpcResult<BuildAnalysisSummary>>;
+  };
+  ai: {
+    getSettings: () => Promise<IpcResult<AiSettingsPublic>>;
+    saveSettings: (update: AiSettingsUpdate) => Promise<IpcResult<AiSettingsPublic>>;
+    clearKey: (provider: AiProvider) => Promise<IpcResult<AiSettingsPublic>>;
+    getLatestReport: (
+      buildId: string,
+      weaponSet: ActiveWeaponSet
+    ) => Promise<IpcResult<AiAnalysisReport | null>>;
+    saveReport: (report: AiAnalysisReport) => Promise<IpcResult<AiAnalysisReport>>;
+    analyze: (request: AiAnalyzeRequest) => Promise<IpcResult<AiAnalysisReport>>;
+    chat: (request: AiChatRequest) => Promise<IpcResult<{ reply: string; provider: AiProvider; model: string }>>;
+  };
+  crafting: {
+    ping: () => Promise<IpcResult<{ status: string; phase: number }>>;
+    previewPlaceholder: (slot: EquipmentSlot) => Promise<IpcResult<CraftingPlan | null>>;
+    generatePlan: (params: {
+      targetSlot: EquipmentSlot;
+      baseItemId: string;
+      desiredAffixIds: string[];
+      chosenIlvl?: number;
+      build?: CharacterBuild | null;
+    }) => Promise<IpcResult<CraftingPlan>>;
+  };
+  price: {
+    getLeagues: () => Promise<IpcResult<TradeLeagueOption[]>>;
+    getSettings: () => Promise<IpcResult<OverlaySettings>>;
+    saveSettings: (update: Partial<OverlaySettings>) => Promise<IpcResult<OverlaySettings>>;
+    setOverlayEnabled: (enabled: boolean) => Promise<IpcResult<OverlayStatePayload>>;
+    getOverlayState: () => Promise<IpcResult<OverlayStatePayload>>;
+    checkItemText: (
+      rawText: string,
+      options?: { league?: string; status?: OverlaySettings['status']; forceRefresh?: boolean }
+    ) => Promise<IpcResult<PriceCheckResult>>;
+    checkClipboard: () => Promise<IpcResult<PriceCheckResult | null>>;
+    getHistory: () => Promise<IpcResult<PriceCheckResult[]>>;
+    resetSession: () => Promise<IpcResult<OverlayStatePayload>>;
+    checkMarketQuery: (params: {
+      league: string;
+      status: OverlaySettings['status'];
+      query: Record<string, unknown>;
+      cacheKey: string;
+    }) => Promise<IpcResult<MarketPriceQuote>>;
+    onOverlayUpdate: (callback: (payload: OverlayStatePayload) => void) => () => void;
+  };
+  pob2: {
+    getStatus: () => Promise<IpcResult<Pob2EngineStatus>>;
+    calculateBuildDps: (
+      build: CharacterBuild,
+      weaponSet?: ActiveWeaponSet
+    ) => Promise<IpcResult<Pob2DpsResult>>;
+    listLocalBuilds: () => Promise<IpcResult<Pob2LocalBuildEntry[]>>;
+    readBuildFile: (filePath: string) => Promise<IpcResult<{ name: string; content: string }>>;
+    decodeCode: (code: string) => Promise<IpcResult<string>>;
+  };
+}
