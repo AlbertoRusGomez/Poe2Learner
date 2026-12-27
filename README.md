@@ -4,6 +4,16 @@ Aplicación de escritorio (Electron + React + TypeScript + SQLite) y web para **
 
 > **ToS-safe:** No lee memoria del juego ni inyecta DLLs. Solo usa archivos locales `.build`/`.json`/`.xml` (PoB2 / BuildPlanner), el árbol oficial público de GGG y peticiones HTTP respetuosas con *rate-limit* a la API pública de Trade2.
 
+## Descarga directa (Windows 10/11)
+
+No necesitas clonar el repositorio ni instalar Node.js: descarga el ejecutable directamente desde la última release.
+
+- **[Descargar Instalador (Poe2Learner-Setup.exe)](https://github.com/AlbertoRusGomez/Poe2Learner/releases/latest/download/Poe2Learner-Setup.exe)** — recomendado (crea acceso directo y conserva tus datos al actualizar).
+- **[Descargar Portable (Poe2Learner-Portable.exe)](https://github.com/AlbertoRusGomez/Poe2Learner/releases/latest/download/Poe2Learner-Portable.exe)** — sin instalación.
+- [Ver todas las versiones y notas de cambios](https://github.com/AlbertoRusGomez/Poe2Learner/releases/latest)
+
+> **Aviso de Windows SmartScreen:** Al ser un proyecto personal de código abierto sin certificado de firma digital de pago, Windows puede mostrar el mensaje *«Windows protegió tu PC»* la primera vez que lo abras. Haz clic en **Más información → Ejecutar de todas formas**.
+
 ---
 
 ## Funcionalidades principales
@@ -72,8 +82,8 @@ npm run start
 npm run dist
 
 # O por separado:
-npm run dist:installer   # release/PoE2-Optimizer-Setup-0.1.0.exe
-npm run dist:portable    # release/PoE2-Optimizer-Portable-0.1.0.exe
+npm run dist:installer   # release/Poe2Learner-Setup.exe
+npm run dist:portable    # release/Poe2Learner-Portable.exe
 npm run dist:dir         # Carpeta desempaquetada para pruebas rápidas
 ```
 

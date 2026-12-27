@@ -1,8 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
   "appId": "com.poe2widget.optimizer",
-  "productName": "PoE2 Optimizer",
-  "copyright": "Copyright © 2026 PoE2 Optimizer",
+  "productName": "Poe2Learner",
+  "copyright": "Copyright © 2026 Poe2Learner",
   "directories": {
     "output": "release"
   },
@@ -40,7 +40,7 @@
         "arch": ["x64"]
       }
     ],
-    "artifactName": "${productName}-${version}-${arch}.${ext}",
+    "artifactName": "Poe2Learner-${arch}.${ext}",
     "signAndEditExecutable": false
   },
   "nsis": {
@@ -48,11 +48,11 @@
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "PoE2 Optimizer",
-    "artifactName": "PoE2-Optimizer-Setup-${version}.exe",
+    "shortcutName": "Poe2Learner",
+    "artifactName": "Poe2Learner-Setup.exe",
     "deleteAppDataOnUninstall": false
   },
   "portable": {
-    "artifactName": "PoE2-Optimizer-Portable-${version}.exe"
+    "artifactName": "Poe2Learner-Portable.exe"
   }
 }

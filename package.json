@@ -2,6 +2,7 @@
   "name": "poe2-build-optimizer",
   "version": "0.1.0",
   "private": true,
+  "author": "AlbertoRusGomez",
   "description": "Poe2Learner: Path of Exile 2 Build Optimizer, Crafting Guide, Market Profit & Live Price Overlay (Electron + React + SQLite)",
   "main": "dist-electron/electron/main.js",
   "scripts": {
