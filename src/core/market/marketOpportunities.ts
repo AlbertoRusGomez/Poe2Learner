@@ -2,6 +2,16 @@ import type { EquipmentSlot } from '@/types';
 
 export type MarketBudgetTier = 'low' | 'medium' | 'high';
 
+export type MarketFlipCategory =
+  | 'Base iLvl 82'
+  | 'Fractured Base'
+  | 'Abyssal Bone'
+  | 'Omen'
+  | 'Perfect Essence'
+  | 'Liquid Emotion'
+  | 'Rune / Soul Core'
+  | 'Unique meta';
+
 export interface ProfitCraftOpportunity {
   id: string;
   title: string;
@@ -9,6 +19,7 @@ export interface ProfitCraftOpportunity {
   slot: EquipmentSlot;
   baseType: string;
   minIlvl: number;
+  mechanicTag: string;
   demandLabel: 'Muy alta' | 'Alta' | 'Media';
   riskLabel: 'Bajo' | 'Medio' | 'Alto';
   estimatedCostEx: number;
@@ -22,7 +33,7 @@ export interface ProfitCraftOpportunity {
 export interface MarketFlipOpportunity {
   id: string;
   name: string;
-  category: 'Base iLvl 82' | 'Rune / Soul Core' | 'Unique meta';
+  category: MarketFlipCategory;
   tier: MarketBudgetTier;
   slot?: EquipmentSlot;
   demandLabel: 'Muy alta' | 'Alta' | 'Media';
@@ -43,6 +54,7 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
     slot: 'boots',
     baseType: 'Quickslip Shoes',
     minIlvl: 78,
+    mechanicTag: 'Essence + Exalt',
     demandLabel: 'Muy alta',
     riskLabel: 'Bajo',
     estimatedCostEx: 12,
@@ -52,9 +64,14 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
       '+85 to maximum Life',
       '+30% to Fire Resistance',
     ],
-    currenciesHint: ['Orb of Transmutation', 'Orb of Augmentation', 'Regal Orb', 'Exalted Orb'],
+    currenciesHint: [
+      'Orb of Transmutation',
+      'Orb of Augmentation',
+      'Greater Essence of Insulation',
+      'Exalted Orb',
+    ],
     strategyNote:
-      'Empieza con botas mágicas 30% MS (o usa Augmentation), sube con Regal y cierra con Exalted. Siempre se venden rápido en mapping.',
+      'No existe Essence de Movement Speed: busca/tira botas mágicas con 30% MS, sube a rara con Greater Essence of Insulation (Fire Res) y cierra con Exalted Orb.',
     tradeQuery: {
       status: makeTradeStatus(),
       type: 'Quickslip Shoes',
@@ -65,23 +82,29 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
   },
   {
     id: 'craft-ring-chaos-low',
-    title: 'Amethyst Ring · Vida + Resistencias',
+    title: 'Amethyst Ring · Vida + Doble Chaos Res',
     tier: 'low',
     slot: 'ring1',
     baseType: 'Amethyst Ring',
     minIlvl: 75,
+    mechanicTag: 'Essence + Catalyst',
     demandLabel: 'Muy alta',
     riskLabel: 'Bajo',
-    estimatedCostEx: 8,
-    estimatedSaleEx: 35,
+    estimatedCostEx: 10,
+    estimatedSaleEx: 42,
     targetModTexts: [
       '+70 to maximum Life',
       '+30% to Cold Resistance',
       '+25% to Chaos Resistance',
     ],
-    currenciesHint: ['Orb of Transmutation', 'Regal Orb', 'Exalted Orb', 'Catalysts'],
+    currenciesHint: [
+      'Orb of Transmutation',
+      'Greater Essence of Ruin',
+      'Exalted Orb',
+      'Flesh Catalyst',
+    ],
     strategyNote:
-      'Los anillos con Chaos Res doble (implícito + sufijo) son el arreglo más pedido para cerrar el cap de 75%.',
+      'Asegura el sufijo de caos con Greater Essence of Ruin sobre mágica con Vida; remata con Flesh Catalyst. Los anillos con doble Chaos Res vuelan en Trade2.',
     tradeQuery: {
       status: makeTradeStatus(),
       type: 'Amethyst Ring',
@@ -97,18 +120,24 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
     slot: 'helm',
     baseType: 'Kamasan Tiara',
     minIlvl: 78,
+    mechanicTag: 'Essence + Runas',
     demandLabel: 'Alta',
     riskLabel: 'Bajo',
     estimatedCostEx: 15,
-    estimatedSaleEx: 55,
+    estimatedSaleEx: 58,
     targetModTexts: [
       '80% increased Energy Shield',
       '+85 to maximum Life',
       '+28% to Lightning Resistance',
     ],
-    currenciesHint: ["Armourer's Scrap", 'Regal Orb', 'Exalted Orb'],
+    currenciesHint: [
+      "Armourer's Scrap",
+      'Greater Essence of Enhancement',
+      'Exalted Orb',
+      'Iron Rune',
+    ],
     strategyNote:
-      'Sube calidad antes de cerrar; las tiaras ES/EV-ES con vida + resistencia se venden muy bien para builds híbridas.',
+      'Sube calidad al 20%, asegura % Defences con Greater Essence of Enhancement y engarza Iron Rune si la listas como pieza terminada.',
     tradeQuery: {
       status: makeTradeStatus(),
       type: 'Kamasan Tiara',
@@ -121,24 +150,30 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
   // MEDIUM BUDGET
   {
     id: 'craft-boots-ms35-mid',
-    title: 'Botas 35% MS + Doble Res + Vida',
+    title: 'Botas 35% MS + Doble Res + Mod Abyss',
     tier: 'medium',
     slot: 'boots',
     baseType: 'Daggerfoot Shoes',
     minIlvl: 82,
+    mechanicTag: 'Abyss Desecration',
     demandLabel: 'Muy alta',
     riskLabel: 'Medio',
-    estimatedCostEx: 70,
-    estimatedSaleEx: 210,
+    estimatedCostEx: 80,
+    estimatedSaleEx: 245,
     targetModTexts: [
       '35% increased Movement Speed',
       '+95 to maximum Life',
       '+35% to Fire Resistance',
       '+35% to Cold Resistance',
     ],
-    currenciesHint: ['Greater Essence', 'Omen of Dextral Coronation', 'Exalted Orb', 'Orb of Annulment'],
+    currenciesHint: [
+      'Greater Essence of Thawing',
+      'Omen of Dextral Coronation',
+      'Preserved Rib',
+      'Omen of Light',
+    ],
     strategyNote:
-      'Necesitas iLvl 82 obligatorio para 35% MS. Si falla el sufijo en el cierre, usa Annulment con Omen antes de reiniciar la base.',
+      'Requiere iLvl 82 obligatorio para 35% MS. Completa resistencias y remata con Preserved Rib en el Well of Souls; si sale un mod Profanado malo, límpialo sin riesgo con Omen of Light + Orb of Annulment.',
     tradeQuery: {
       status: makeTradeStatus(),
       type: 'Daggerfoot Shoes',
@@ -149,23 +184,30 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
   },
   {
     id: 'craft-body-eves-mid',
-    title: 'Sleek Jacket · EV/ES alto + Resistencias',
+    title: 'Sleek Jacket · EV/ES + Chaos Res + Abyss',
     tier: 'medium',
     slot: 'body',
     baseType: 'Sleek Jacket',
     minIlvl: 81,
+    mechanicTag: 'Essence + Preserved Rib',
     demandLabel: 'Alta',
     riskLabel: 'Medio',
-    estimatedCostEx: 85,
-    estimatedSaleEx: 240,
+    estimatedCostEx: 95,
+    estimatedSaleEx: 270,
     targetModTexts: [
       '100% increased Evasion and Energy Shield',
       '+110 to maximum Life',
       '+35% to Chaos Resistance',
     ],
-    currenciesHint: ["Armourer's Scrap", "Artificer's Orb", 'Greater Essence', 'Exalted Orb'],
+    currenciesHint: [
+      "Armourer's Scrap",
+      "Artificer's Orb",
+      'Greater Essence of Ruin',
+      'Preserved Rib',
+      'Iron Rune',
+    ],
     strategyNote:
-      'Aplica 2 sockets de runas + Iron Runes si vas a listar como producto terminado; sube mucho el filtro de compradores.',
+      'Asegura Chaos Res con Greater Essence of Ruin, remata un mod exclusivo con Preserved Rib y entrega con 2 sockets + Iron Rune.',
     tradeQuery: {
       status: makeTradeStatus(),
       type: 'Sleek Jacket',
@@ -176,23 +218,31 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
   },
   {
     id: 'craft-amulet-skills-mid',
-    title: 'Gold Amulet · +Skills + Spirit / Crit',
+    title: 'Gold Amulet · +Skills + Anoint + Abyss',
     tier: 'medium',
     slot: 'amulet',
     baseType: 'Gold Amulet',
     minIlvl: 80,
+    mechanicTag: 'Desecrate + Anoint',
     demandLabel: 'Muy alta',
     riskLabel: 'Medio',
-    estimatedCostEx: 95,
-    estimatedSaleEx: 280,
+    estimatedCostEx: 110,
+    estimatedSaleEx: 320,
     targetModTexts: [
       '+2 to Level of all Melee Skills',
       '+35 to Spirit',
       '+30% to Critical Damage Bonus',
     ],
-    currenciesHint: ['Greater Essence', 'Exalted Orb', 'Catalysts', 'Chaos Orb'],
+    currenciesHint: [
+      'Greater Essence of the Mind',
+      'Preserved Collarbone',
+      'Adaptive Catalyst',
+      'Liquid Ire',
+      'Liquid Guilt',
+      'Liquid Greed',
+    ],
     strategyNote:
-      'Los amuletos con Spirit + niveles de habilidad mantienen altísima demanda durante toda la liga.',
+      'Añade un mod exclusivo de joyería con Preserved Collarbone e instila una Notable meta con Liquid Emotions antes de listar: el comprador ahorra pasos y paga sobreprecio.',
     tradeQuery: {
       status: makeTradeStatus(),
       type: 'Gold Amulet',
@@ -201,28 +251,69 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
       },
     },
   },
+  {
+    id: 'craft-ring-abyss-mid',
+    title: 'Breach / Prismatic Ring · Catalysed + Abyss',
+    tier: 'medium',
+    slot: 'ring1',
+    baseType: 'Prismatic Ring',
+    minIlvl: 81,
+    mechanicTag: 'Preserved Collarbone',
+    demandLabel: 'Muy alta',
+    riskLabel: 'Medio',
+    estimatedCostEx: 90,
+    estimatedSaleEx: 260,
+    targetModTexts: [
+      '+80 to maximum Life',
+      '+30% to Chaos Resistance',
+      '+32% to Fire Resistance',
+    ],
+    currenciesHint: [
+      'Greater Essence of Ruin',
+      'Preserved Collarbone',
+      'Omen of Light',
+      'Flesh Catalyst',
+    ],
+    strategyNote:
+      'Los anillos con 1 mod Profanado útil (Well of Souls) + Chaos Res se venden muy rápido para builds de endgame sin llegar a presupuesto Divine.',
+    tradeQuery: {
+      status: makeTradeStatus(),
+      type: 'Prismatic Ring',
+      filters: {
+        misc_filters: { filters: { ilvl: { min: 81 } } },
+      },
+    },
+  },
 
   // HIGH BUDGET
   {
     id: 'craft-ring-minmax-high',
-    title: 'Prismatic Ring · Flat DMG + Life + Chaos Res T1',
+    title: 'Prismatic Ring · Fractured + Catalysing Exalt + Abyss',
     tier: 'high',
     slot: 'ring1',
     baseType: 'Prismatic Ring',
     minIlvl: 82,
+    mechanicTag: 'Fracture + Homogenise',
     demandLabel: 'Muy alta',
     riskLabel: 'Alto',
-    estimatedCostEx: 320,
-    estimatedSaleEx: 850,
+    estimatedCostEx: 360,
+    estimatedSaleEx: 980,
     targetModTexts: [
       'Adds 20 to 35 Physical Damage to Attacks',
       '+90 to maximum Life',
       '+35% to Chaos Resistance',
       '+14% to all Elemental Resistances',
     ],
-    currenciesHint: ['Greater Essence', 'Omen', 'Orb of Annulment', 'Divine Orb', 'Catalysts'],
+    currenciesHint: [
+      'Fracturing Orb',
+      'Greater Essence of Ruin',
+      'Omen of Catalysing Exaltation',
+      'Ancient Collarbone',
+      'Omen of Sanctification',
+      'Reaver Catalyst',
+    ],
     strategyNote:
-      'Craft de alto margen para endgame: exige base iLvl 82 limpia y disciplina al usar Annulment/Omen si falla un sufijo.',
+      'Parte de un mod T1 bloqueado con Fracturing Orb, usa Reaver Catalyst + Omen of Catalysing Exaltation para dirigir daño de ataque, remata con Ancient Collarbone y sella con Omen of Sanctification + Divine Orb.',
     tradeQuery: {
       status: makeTradeStatus(),
       type: 'Prismatic Ring',
@@ -233,23 +324,32 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
   },
   {
     id: 'craft-weapon-high',
-    title: 'Exquisite Blade · Phys/Crit Endgame',
+    title: 'Exquisite Blade · Perfect Essence + Ancient Jawbone',
     tier: 'high',
     slot: 'weapon1',
     baseType: 'Exquisite Blade',
     minIlvl: 82,
+    mechanicTag: 'Perfect + Abyssal',
     demandLabel: 'Alta',
     riskLabel: 'Alto',
-    estimatedCostEx: 480,
-    estimatedSaleEx: 1300,
+    estimatedCostEx: 520,
+    estimatedSaleEx: 1450,
     targetModTexts: [
       '140% increased Physical Damage',
-      '+30% to Critical Damage Bonus',
+      '+3 to Level of all Attack Skills',
       '22% increased Attack Speed',
     ],
-    currenciesHint: ["Blacksmith's Whetstone", 'Greater Essence', 'Omen', 'Orb of Annulment', 'Divine Orb'],
+    currenciesHint: [
+      "Blacksmith's Whetstone",
+      'Fracturing Orb',
+      'Perfect Essence of Battle',
+      'Omen of Homogenising Exaltation',
+      'Ancient Jawbone',
+      'Omen of Abyssal Echoes',
+      'Soul Core of Citaqualotl',
+    ],
     strategyNote:
-      'Los rollos T1 combinados de daño físico + attack speed + crit se revenden en múltiples Divine Orbs.',
+      'Fractura % Phys T1, aplica Perfect Essence of Battle (+3 Attack Skills en 2H), fuerza tags físicos/ataque con Omen of Homogenising Exaltation y remata con Ancient Jawbone + Omen of Abyssal Echoes.',
     tradeQuery: {
       status: makeTradeStatus(),
       type: 'Exquisite Blade',
@@ -258,9 +358,79 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
       },
     },
   },
+  {
+    id: 'craft-body-recomb-high',
+    title: 'Sleek Jacket · Recombinator + Perfect Essence of the Body',
+    tier: 'high',
+    slot: 'body',
+    baseType: 'Sleek Jacket',
+    minIlvl: 82,
+    mechanicTag: 'Recombinator + Perfect',
+    demandLabel: 'Alta',
+    riskLabel: 'Alto',
+    estimatedCostEx: 410,
+    estimatedSaleEx: 1120,
+    targetModTexts: [
+      '8–10% increased maximum Life',
+      '100% increased Evasion and Energy Shield',
+      '+35% to Chaos Resistance',
+    ],
+    currenciesHint: [
+      'Recombinator',
+      'Perfect Essence of the Body',
+      'Omen of Sinistral Erasure',
+      'Ancient Rib',
+      'Omen of Light',
+    ],
+    strategyNote:
+      'Fusiona en el Recombinator dos pecheras con 1–2 mods T1 limpios cada una, aplica Perfect Essence of the Body (Vida % signature) y cierra con Ancient Rib + Omen of Light como red de seguridad.',
+    tradeQuery: {
+      status: makeTradeStatus(),
+      type: 'Sleek Jacket',
+      filters: {
+        misc_filters: { filters: { ilvl: { min: 82 } } },
+      },
+    },
+  },
+  {
+    id: 'craft-amulet-sanctified-high',
+    title: 'Gold Amulet · Infinite + Anointed + Sanctified',
+    tier: 'high',
+    slot: 'amulet',
+    baseType: 'Gold Amulet',
+    minIlvl: 82,
+    mechanicTag: 'Anoint + Sanctified',
+    demandLabel: 'Muy alta',
+    riskLabel: 'Alto',
+    estimatedCostEx: 450,
+    estimatedSaleEx: 1280,
+    targetModTexts: [
+      '7–10% increased Strength, Dexterity or Intelligence',
+      '+2 to Level of all Melee Skills',
+      '+35 to Spirit',
+    ],
+    currenciesHint: [
+      'Perfect Essence of the Infinite',
+      'Omen of Catalysing Exaltation',
+      'Adaptive Catalyst',
+      'Liquid Isolation',
+      'Omen of Sanctification',
+      'Divine Orb',
+    ],
+    strategyNote:
+      'Instila SIEMPRE las 3 Liquid Emotions antes de usar Omen of Sanctification + Divine Orb (0.78×–1.22×). Un roll alto sobre +Skills y % Attributes vale múltiples Divines.',
+    tradeQuery: {
+      status: makeTradeStatus(),
+      type: 'Gold Amulet',
+      filters: {
+        misc_filters: { filters: { ilvl: { min: 82 } } },
+      },
+    },
+  },
 ];
 
 export const MARKET_FLIP_OPPORTUNITIES: MarketFlipOpportunity[] = [
+  // LOW
   {
     id: 'flip-base-quickslip-82',
     name: 'Quickslip Shoes (iLvl 82)',
@@ -288,7 +458,7 @@ export const MARKET_FLIP_OPPORTUNITIES: MarketFlipOpportunity[] = [
     demandLabel: 'Alta',
     typicalBuyEx: 4,
     typicalSellEx: 18,
-    tip: 'Base top para ES puro; los jugadores endgame la pagan muy bien cuando está blanca/mágica.',
+    tip: 'Base top para ES puro; muy buscada blanca o mágica para Recombinator.',
     tradeQuery: {
       status: makeTradeStatus(),
       type: 'Kamasan Tiara',
@@ -297,6 +467,36 @@ export const MARKET_FLIP_OPPORTUNITIES: MarketFlipOpportunity[] = [
       },
     },
   },
+  {
+    id: 'flip-bone-preserved-rib',
+    name: 'Preserved Rib',
+    category: 'Abyssal Bone',
+    tier: 'low',
+    demandLabel: 'Muy alta',
+    typicalBuyEx: 6,
+    typicalSellEx: 14,
+    tip: 'El hueso de armadura más consumido en el Well of Souls; gran rotación comprando sueltos y vendiendo en lotes.',
+    tradeQuery: {
+      status: makeTradeStatus(),
+      type: 'Preserved Rib',
+    },
+  },
+  {
+    id: 'flip-bone-preserved-collarbone',
+    name: 'Preserved Collarbone',
+    category: 'Abyssal Bone',
+    tier: 'low',
+    demandLabel: 'Alta',
+    typicalBuyEx: 8,
+    typicalSellEx: 19,
+    tip: 'Alta demanda en anillos y amuletos de presupuesto medio antes del salto a Ancient Collarbone.',
+    tradeQuery: {
+      status: makeTradeStatus(),
+      type: 'Preserved Collarbone',
+    },
+  },
+
+  // MEDIUM
   {
     id: 'flip-core-citaqualotl',
     name: 'Soul Core of Citaqualotl',
@@ -323,6 +523,120 @@ export const MARKET_FLIP_OPPORTUNITIES: MarketFlipOpportunity[] = [
     tradeQuery: {
       status: makeTradeStatus(),
       type: "Saqawal's Rune of the Sky",
+    },
+  },
+  {
+    id: 'flip-omen-light',
+    name: 'Omen of Light',
+    category: 'Omen',
+    tier: 'medium',
+    demandLabel: 'Muy alta',
+    typicalBuyEx: 55,
+    typicalSellEx: 85,
+    tip: 'Imprescindible para borrar únicamente el mod Desecrated con Orb of Annulment sin romper el resto del ítem.',
+    tradeQuery: {
+      status: makeTradeStatus(),
+      type: 'Omen of Light',
+    },
+  },
+  {
+    id: 'flip-omen-homogenising',
+    name: 'Omen of Homogenising Exaltation',
+    category: 'Omen',
+    tier: 'medium',
+    demandLabel: 'Muy alta',
+    typicalBuyEx: 70,
+    typicalSellEx: 110,
+    tip: 'Sube fuerte cuando los crafters arman armas y joyas con tags compartidos (Fire/Phys/Attack).',
+    tradeQuery: {
+      status: makeTradeStatus(),
+      type: 'Omen of Homogenising Exaltation',
+    },
+  },
+  {
+    id: 'flip-bone-preserved-jawbone',
+    name: 'Preserved Jawbone',
+    category: 'Abyssal Bone',
+    tier: 'medium',
+    demandLabel: 'Alta',
+    typicalBuyEx: 20,
+    typicalSellEx: 38,
+    tip: 'Clave para rematar armas físicas/elementales y quivers en el Well of Souls.',
+    tradeQuery: {
+      status: makeTradeStatus(),
+      type: 'Preserved Jawbone',
+    },
+  },
+  {
+    id: 'flip-emotion-paranoia',
+    name: 'Liquid Paranoia',
+    category: 'Liquid Emotion',
+    tier: 'medium',
+    demandLabel: 'Alta',
+    typicalBuyEx: 18,
+    typicalSellEx: 34,
+    tip: 'Aprovecha la receta 3→1 en el Reforging Bench (3x Liquid Greed → 1x Liquid Paranoia) cuando haya arbitraje.',
+    tradeQuery: {
+      status: makeTradeStatus(),
+      type: 'Liquid Paranoia',
+    },
+  },
+
+  // HIGH
+  {
+    id: 'flip-fracturing-orb',
+    name: 'Fracturing Orb',
+    category: 'Fractured Base',
+    tier: 'high',
+    demandLabel: 'Muy alta',
+    typicalBuyEx: 320,
+    typicalSellEx: 430,
+    tip: 'Suele tocar mínimos justo después de sesiones de farmeo de bosses y subir los fines de semana de crafteo.',
+    tradeQuery: {
+      status: makeTradeStatus(),
+      type: 'Fracturing Orb',
+    },
+  },
+  {
+    id: 'flip-perfect-battle',
+    name: 'Perfect Essence of Battle',
+    category: 'Perfect Essence',
+    tier: 'high',
+    demandLabel: 'Muy alta',
+    typicalBuyEx: 180,
+    typicalSellEx: 265,
+    tip: 'La Perfect Essence estrella para armas (+2 / +3 Attack Skills); compra en valle y revende en hora punta.',
+    tradeQuery: {
+      status: makeTradeStatus(),
+      type: 'Perfect Essence of Battle',
+    },
+  },
+  {
+    id: 'flip-bone-ancient-jawbone',
+    name: 'Ancient Jawbone',
+    category: 'Abyssal Bone',
+    tier: 'high',
+    demandLabel: 'Alta',
+    typicalBuyEx: 190,
+    typicalSellEx: 280,
+    tip: 'Garantiza mods Desecrated de mayor nivel en armas endgame y se mueve en lotes de min-max.',
+    tradeQuery: {
+      status: makeTradeStatus(),
+      type: 'Ancient Jawbone',
+    },
+  },
+  {
+    id: 'flip-omen-sanctification',
+    name: 'Omen of Sanctification',
+    category: 'Omen',
+    tier: 'high',
+    demandLabel: 'Alta',
+    typicalBuyEx: 260,
+    typicalSellEx: 360,
+    tip: 'Usado con Divine Orb para multiplicar rolls 0.78×–1.22× al cerrar ítems espejo o casi-espejo.',
+    tradeQuery: {
+      status: makeTradeStatus(),
+      type: 'Omen of Sanctification',
     },
   },
   {

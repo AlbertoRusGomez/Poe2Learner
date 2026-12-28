@@ -1,18 +1,27 @@
 import {
+  Bone,
   BookmarkCheck,
   Check,
   ExternalLink,
+  Flame,
+  FlaskConical,
+  GitMerge,
   Hammer,
   Loader2,
+  Lock,
   RefreshCw,
   ShoppingBag,
+  Sparkles,
   Store,
   Trash2,
   TrendingUp,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { SLOT_LABELS } from '@/components/character/EquipmentGrid';
-import { resolveCraftingCurrencyIcons } from '@/core/crafting/currencyIcons';
+import {
+  resolveCraftingCurrencyIcons,
+  type CurrencyIconKind,
+} from '@/core/crafting/currencyIcons';
 import {
   buildDirectTrade2Url,
   MARKET_FLIP_OPPORTUNITIES,
@@ -54,6 +63,25 @@ function formatExOrDiv(exAmount: number): string {
   return `${Math.round(exAmount)} Ex`;
 }
 
+function MiniFallbackIcon({ kind }: { kind?: CurrencyIconKind }) {
+  switch (kind) {
+    case 'bone':
+      return <Bone className="h-3 w-3 shrink-0 text-amber-200/90" />;
+    case 'fracture':
+      return <Lock className="h-3 w-3 shrink-0 text-yellow-300" />;
+    case 'emotion':
+      return <FlaskConical className="h-3 w-3 shrink-0 text-cyan-300" />;
+    case 'vaal':
+      return <Flame className="h-3 w-3 shrink-0 text-red-400" />;
+    case 'recombinator':
+      return <GitMerge className="h-3 w-3 shrink-0 text-emerald-300" />;
+    case 'omen':
+      return <Sparkles className="h-3 w-3 shrink-0 text-purple-300" />;
+    default:
+      return null;
+  }
+}
+
 function CurrencyMiniChips({ names }: { names: string[] }) {
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -64,13 +92,15 @@ function CurrencyMiniChips({ names }: { names: string[] }) {
             key={name}
             className="inline-flex items-center gap-1 rounded border border-poe-border bg-poe-panel px-1.5 py-0.5 text-[10px] text-zinc-300"
           >
-            {icon?.iconUrl && (
+            {icon?.iconUrl ? (
               <img
                 src={icon.iconUrl}
                 alt={name}
                 className="h-3.5 w-3.5 object-contain"
                 loading="lazy"
               />
+            ) : (
+              <MiniFallbackIcon kind={icon?.kind} />
             )}
             {name}
           </span>
@@ -268,6 +298,9 @@ export function MarketProfitView() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-zinc-300">
                         {SLOT_LABELS[item.slot]}
+                      </span>
+                      <span className="rounded border border-purple-500/35 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-200">
+                        {item.mechanicTag}
                       </span>
                       <span className="rounded border border-poe-border bg-poe-bg px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
                         iLvl {item.minIlvl}+

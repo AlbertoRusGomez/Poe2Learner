@@ -19,7 +19,7 @@ export interface CraftingFailurePlan {
 
 export interface CraftingStep {
   order: number;
-  phase?: 'base' | 'magic' | 'rare' | 'finish' | 'runes';
+  phase?: 'base' | 'magic' | 'rare' | 'desecrate' | 'anoint' | 'lock' | 'finish' | 'runes';
   action: string;
   currencyUsed: string;
   omenUsed?: string;
