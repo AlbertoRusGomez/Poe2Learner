@@ -13,6 +13,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  Flame,
   GitBranch,
   Hammer,
   KeyRound,
@@ -25,7 +26,9 @@ import {
   RefreshCw,
   Shield,
   ShieldCheck,
+  Skull,
   SlidersHorizontal,
+  Snowflake,
   Sparkles,
   Store,
   TrendingDown,
@@ -82,7 +85,10 @@ import {
 } from '@/core/passive-tree/treeData';
 import { resolveRealPoE2SupportGem } from '@/core/gems/gemIcons';
 import rawGemMetadata from '../../../data/poe2-gem-metadata.json';
-import { getEquipmentForWeaponSet } from '@/core/stats/statsCalculator';
+import {
+  getEquipmentForWeaponSet,
+  projectStatsComparison,
+} from '@/core/stats/statsCalculator';
 import { useBuildStore } from '@/store/useBuildStore';
 import { useMarketStore } from '@/store/useMarketStore';
 import {
@@ -1209,6 +1215,11 @@ export function AiAnalysisPanel({
     );
   }, [activeWeaponSet, build, cachedTree, report?.proposedChanges]);
 
+  const statsComparison = useMemo(() => {
+    if (!report) return null;
+    return projectStatsComparison(build, patch.proposedBuild, activeWeaponSet);
+  }, [activeWeaponSet, build, patch.proposedBuild, report]);
+
   // Real connected GGG passive tree plan (uses AI nodes when valid, otherwise computes
   // concrete unallocated connected paths + safe leaf refunds honoring character level).
   const treePlan = useMemo(() => {
@@ -2137,6 +2148,126 @@ export function AiAnalysisPanel({
                       <p className="mt-2 text-[10px] text-zinc-500">
                         Estimación determinista local calculada a partir de los mods, soportes y nodos propuestos (no sustituye el cálculo interno de PoE2).
                       </p>
+                    </div>
+                  )}
+
+                  {statsComparison && (
+                    <div className="mt-3 rounded-xl border border-poe-border bg-poe-bg/70 p-4">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-poe-gold">
+                          <Shield className="h-3.5 w-3.5" />
+                          Estadísticas y resistencias (antes → después)
+                        </div>
+                        <span className="text-[10px] text-zinc-500">
+                          {statsComparison.hasAnyChange
+                            ? 'Proyección directa desde los cambios de equipo del informe'
+                            : 'Sin cambios directos de equipo sobre resistencias o vida/ES/maná'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                        {/* Resistances mirroring Character Overview */}
+                        <div className="space-y-2">
+                          {statsComparison.resistances.map((r) => {
+                            const meta =
+                              r.element === 'fire'
+                                ? { icon: Flame, bar: 'bg-poe-fire', text: 'text-poe-fire' }
+                                : r.element === 'cold'
+                                  ? { icon: Snowflake, bar: 'bg-poe-cold', text: 'text-poe-cold' }
+                                  : r.element === 'lightning'
+                                    ? { icon: Zap, bar: 'bg-poe-lightning', text: 'text-poe-lightning' }
+                                    : { icon: Skull, bar: 'bg-poe-chaos', text: 'text-poe-chaos' };
+                            const Icon = meta.icon;
+                            const pct = Math.max(0, Math.min(100, (r.afterCurrent / 75) * 100));
+                            const changed = r.deltaTotal !== 0;
+                            return (
+                              <div key={r.element} className="space-y-1">
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span className={`inline-flex items-center gap-1.5 font-medium ${meta.text}`}>
+                                    <Icon className="h-3.5 w-3.5" />
+                                    {r.label}
+                                  </span>
+                                  <div className="flex items-center gap-1.5 font-mono">
+                                    <span className={changed ? 'text-zinc-500' : 'text-zinc-200'}>
+                                      {r.beforeCurrent}%
+                                      {r.beforeOvercap > 0 ? ` (+${r.beforeOvercap})` : ''}
+                                    </span>
+                                    {changed && (
+                                      <>
+                                        <ArrowRight className="h-3 w-3 text-zinc-500" />
+                                        <span className={r.afterCurrent >= 75 ? 'font-semibold text-emerald-300' : 'font-semibold text-amber-200'}>
+                                          {r.afterCurrent}%
+                                          {r.afterOvercap > 0 ? ` (+${r.afterOvercap})` : ''}
+                                        </span>
+                                        <span
+                                          className={`rounded px-1 py-px text-[9px] font-semibold ${
+                                            r.deltaTotal > 0
+                                              ? 'bg-emerald-500/20 text-emerald-300'
+                                              : 'bg-red-500/20 text-red-300'
+                                          }`}
+                                        >
+                                          {r.deltaTotal > 0 ? '+' : ''}
+                                          {r.deltaTotal}%
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${meta.bar}`}
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {/* Core vitals */}
+                        <div className="grid grid-cols-2 gap-2">
+                          {statsComparison.vitals.map((v) => {
+                            const changed = v.delta !== 0;
+                            const suffix = v.key === 'ms' ? '%' : '';
+                            return (
+                              <div
+                                key={v.key}
+                                className="rounded-lg border border-poe-border/70 bg-poe-panel/70 px-3 py-2"
+                              >
+                                <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                                  {v.label}
+                                </div>
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-xs">
+                                  <span className={changed ? 'text-zinc-500' : 'font-semibold text-zinc-100'}>
+                                    {v.before.toLocaleString()}
+                                    {suffix}
+                                  </span>
+                                  {changed && (
+                                    <>
+                                      <ArrowRight className="h-3 w-3 text-zinc-500" />
+                                      <span className={`font-semibold ${v.delta > 0 ? 'text-emerald-300' : 'text-red-300'}`}>
+                                        {v.after.toLocaleString()}
+                                        {suffix}
+                                      </span>
+                                      <span
+                                        className={`rounded px-1 py-px text-[9px] font-semibold ${
+                                          v.delta > 0
+                                            ? 'bg-emerald-500/20 text-emerald-300'
+                                            : 'bg-red-500/20 text-red-300'
+                                        }`}
+                                      >
+                                        {v.delta > 0 ? '+' : ''}
+                                        {v.delta.toLocaleString()}
+                                        {suffix}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
                   )}
 

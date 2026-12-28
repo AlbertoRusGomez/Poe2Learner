@@ -180,6 +180,29 @@ export function isSpiritGemName(name: string): boolean {
 }
 
 /**
+ * Approximate base Spirit reservation costs for common PoE2 Spirit / Meta gems
+ * (used purely for local anti-hallucination deficit warnings).
+ */
+export function estimateSpiritReservation(name: string): number {
+  const lower = name.trim().toLowerCase();
+  if (!lower || isBasicOrWeaponInnateSkill(lower)) return 0;
+  if (/^cast\s+on\s+(?:critical|elemental\s+ailment|minion\s+death)|^archmage\b/.test(lower)) {
+    return 100;
+  }
+  if (/^cast\s+on\s+|^curse\s+on\s+|^blasphemy\b|^blink\b/.test(lower)) {
+    return 60;
+  }
+  if (
+    /^herald\s+of\s+|^ghost\s+dance\b|^charge\s+infusion\b|^arctic\s+armour\b|^combat\s+frenzy\b|^berserk\b|^attrition\b|^barkskin\b/.test(
+      lower
+    )
+  ) {
+    return 30;
+  }
+  return isSpiritGemName(lower) ? 30 : 0;
+}
+
+/**
  * Extracts flat `+X to Spirit` (or `Spirit: X`) from a single modifier line.
  */
 export function parseFlatSpiritFromText(text: string): number {

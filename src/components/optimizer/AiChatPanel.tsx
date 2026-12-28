@@ -47,11 +47,17 @@ interface StoredChatState {
   appliedSummary: Record<string, string>;
 }
 
-function getChatStorageKey(buildId: string, weaponSet: ActiveWeaponSet): string {
-  return `${CHAT_STORAGE_PREFIX}${buildId}:set-${weaponSet}`;
+function getChatStorageKey(
+  buildId: string,
+  weaponSet: ActiveWeaponSet,
+  reportId?: string | null
+): string | null {
+  if (!reportId) return null;
+  return `${CHAT_STORAGE_PREFIX}${buildId}:set-${weaponSet}:report-${reportId}`;
 }
 
-function loadChatState(storageKey: string): StoredChatState {
+function loadChatState(storageKey: string | null): StoredChatState {
+  if (!storageKey) return { messages: [], appliedSummary: {} };
   try {
     const raw = window.localStorage.getItem(storageKey);
     if (!raw) return { messages: [], appliedSummary: {} };
@@ -75,7 +81,8 @@ function loadChatState(storageKey: string): StoredChatState {
   }
 }
 
-function saveChatState(storageKey: string, state: StoredChatState): void {
+function saveChatState(storageKey: string | null, state: StoredChatState): void {
+  if (!storageKey) return;
   try {
     if (state.messages.length === 0) {
       window.localStorage.removeItem(storageKey);
@@ -255,9 +262,16 @@ export function AiChatPanel({
   treeData,
   passiveAnalysis,
 }: AiChatPanelProps) {
-  const storageKey = getChatStorageKey(build.id, activeWeaponSet);
-  const [chatState, setChatState] = useState<StoredChatState & { key: string }>(() => ({
-    key: storageKey,
+  const storageKey = getChatStorageKey(build.id, activeWeaponSet, report?.id);
+  const ephemeralKey = `ephemeral:${build.id}:set-${activeWeaponSet}`;
+  const activeKey = storageKey ?? ephemeralKey;
+
+  const [chatState, setChatState] = useState<
+    StoredChatState & { key: string; buildSet: string; hadReport: boolean }
+  >(() => ({
+    key: activeKey,
+    buildSet: `${build.id}:set-${activeWeaponSet}`,
+    hadReport: Boolean(storageKey),
     ...loadChatState(storageKey),
   }));
   const [input, setInput] = useState('');
@@ -265,17 +279,42 @@ export function AiChatPanel({
   const [error, setError] = useState<string | null>(null);
   const [applyingId, setApplyingId] = useState<string | null>(null);
 
-  const messages = chatState.key === storageKey ? chatState.messages : loadChatState(storageKey).messages;
-  const appliedSummary =
-    chatState.key === storageKey ? chatState.appliedSummary : loadChatState(storageKey).appliedSummary;
+  const currentBuildSet = `${build.id}:set-${activeWeaponSet}`;
+  const isMigratingFromNoReport =
+    chatState.buildSet === currentBuildSet &&
+    !chatState.hadReport &&
+    Boolean(storageKey) &&
+    chatState.messages.length > 0;
+
+  const resolvedState: StoredChatState =
+    chatState.key === activeKey || isMigratingFromNoReport
+      ? { messages: chatState.messages, appliedSummary: chatState.appliedSummary }
+      : loadChatState(storageKey);
+
+  const messages = resolvedState.messages;
+  const appliedSummary = resolvedState.appliedSummary;
 
   const setMessages = (
     updater: AiChatMessage[] | ((prev: AiChatMessage[]) => AiChatMessage[])
   ) => {
     setChatState((prev) => {
-      const base = prev.key === storageKey ? prev : { key: storageKey, ...loadChatState(storageKey) };
+      const canReuse =
+        prev.key === activeKey ||
+        (prev.buildSet === currentBuildSet &&
+          !prev.hadReport &&
+          Boolean(storageKey) &&
+          prev.messages.length > 0);
+      const base = canReuse
+        ? { messages: prev.messages, appliedSummary: prev.appliedSummary }
+        : loadChatState(storageKey);
       const nextMessages = typeof updater === 'function' ? updater(base.messages) : updater;
-      return { ...base, key: storageKey, messages: nextMessages };
+      return {
+        key: activeKey,
+        buildSet: currentBuildSet,
+        hadReport: Boolean(storageKey),
+        messages: nextMessages,
+        appliedSummary: base.appliedSummary,
+      };
     });
   };
 
@@ -285,29 +324,65 @@ export function AiChatPanel({
       | ((prev: Record<string, string>) => Record<string, string>)
   ) => {
     setChatState((prev) => {
-      const base = prev.key === storageKey ? prev : { key: storageKey, ...loadChatState(storageKey) };
+      const canReuse =
+        prev.key === activeKey ||
+        (prev.buildSet === currentBuildSet &&
+          !prev.hadReport &&
+          Boolean(storageKey) &&
+          prev.messages.length > 0);
+      const base = canReuse
+        ? { messages: prev.messages, appliedSummary: prev.appliedSummary }
+        : loadChatState(storageKey);
       const nextSummary =
         typeof updater === 'function' ? updater(base.appliedSummary) : updater;
-      return { ...base, key: storageKey, appliedSummary: nextSummary };
+      return {
+        key: activeKey,
+        buildSet: currentBuildSet,
+        hadReport: Boolean(storageKey),
+        messages: base.messages,
+        appliedSummary: nextSummary,
+      };
     });
   };
 
-  // Re-hydrate chat state cleanly when switching builds or weapon sets
+  // Re-hydrate when switching build, weapon set, or active report.
+  // If a chat started without a report and "Aplicar al informe" just created one,
+  // carry those in-memory messages over to the new report's history seamlessly.
   useEffect(() => {
-    setChatState((prev) =>
-      prev.key === storageKey ? prev : { key: storageKey, ...loadChatState(storageKey) }
-    );
+    setChatState((prev) => {
+      if (prev.key === activeKey) return prev;
+      const migrating =
+        prev.buildSet === currentBuildSet &&
+        !prev.hadReport &&
+        Boolean(storageKey) &&
+        prev.messages.length > 0;
+      if (migrating) {
+        return {
+          key: activeKey,
+          buildSet: currentBuildSet,
+          hadReport: true,
+          messages: prev.messages,
+          appliedSummary: prev.appliedSummary,
+        };
+      }
+      return {
+        key: activeKey,
+        buildSet: currentBuildSet,
+        hadReport: Boolean(storageKey),
+        ...loadChatState(storageKey),
+      };
+    });
     setError(null);
-  }, [storageKey]);
+  }, [activeKey, currentBuildSet, storageKey]);
 
-  // Persist conversation across tab switches ("Informe" <-> "Chat IA") and app restarts
+  // Persist conversation ONLY when tied to an active report
   useEffect(() => {
-    if (chatState.key !== storageKey) return;
+    if (!storageKey || chatState.key !== activeKey) return;
     saveChatState(storageKey, {
       messages: chatState.messages,
       appliedSummary: chatState.appliedSummary,
     });
-  }, [chatState, storageKey]);
+  }, [activeKey, chatState, storageKey]);
 
   // Voice dictation state (MediaRecorder + Groq Whisper in Electron; Web Speech API fallback in browser)
   const [isRecording, setIsRecording] = useState(false);
@@ -325,6 +400,9 @@ export function AiChatPanel({
   const speechRecRef = useRef<{
     stop: () => void;
     abort: () => void;
+    onresult: ((ev: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+    onerror: ((ev: { error: string }) => void) | null;
+    onend: (() => void) | null;
   } | null>(null);
   const speechBaseInputRef = useRef('');
 
@@ -363,6 +441,41 @@ export function AiChatPanel({
       stopMediaResources();
     };
   }, []);
+
+  const cancelVoiceInput = () => {
+    isStoppingVoiceRef.current = true;
+    liveReqIdRef.current += 1;
+    speechBaseInputRef.current = '';
+
+    if (speechRecRef.current) {
+      const rec = speechRecRef.current;
+      speechRecRef.current = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        rec.abort();
+      } catch {
+        // ignore
+      }
+    }
+
+    const recorder = mediaRecorderRef.current;
+    audioChunksRef.current = [];
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      try {
+        recorder.stop();
+      } catch {
+        // ignore
+      }
+    }
+    stopMediaResources();
+    setLivePreviewText('');
+    setIsRecording(false);
+    setIsTranscribing(false);
+  };
 
   const stopVoiceInput = () => {
     isStoppingVoiceRef.current = true;
@@ -444,6 +557,7 @@ export function AiChatPanel({
         setIsRecording(true);
 
         rec.onresult = (event) => {
+          if (isStoppingVoiceRef.current) return;
           let spoken = '';
           for (let i = 0; i < event.results.length; i += 1) {
             spoken += `${event.results[i][0]?.transcript ?? ''} `;
@@ -583,12 +697,15 @@ export function AiChatPanel({
             setInput(base ? `${base} ${cleaned}` : cleaned);
           })
           .catch((err) => {
+            if (finalReqId !== liveReqIdRef.current) return;
             setError(
               err instanceof Error ? err.message : 'No se pudo transcribir el audio.'
             );
           })
           .finally(() => {
-            setIsTranscribing(false);
+            if (finalReqId === liveReqIdRef.current) {
+              setIsTranscribing(false);
+            }
           });
       };
 
@@ -645,6 +762,12 @@ export function AiChatPanel({
       return;
     }
 
+    // Stop listening & discard any pending partial/final transcription so the sent message
+    // does not get re-inserted into the input box after clearing.
+    if (isRecording || isTranscribing || mediaRecorderRef.current || speechRecRef.current) {
+      cancelVoiceInput();
+    }
+
     setError(null);
     const userMsg: AiChatMessage = {
       id: `u-${Date.now()}`,
@@ -655,6 +778,7 @@ export function AiChatPanel({
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     setInput('');
+    setLivePreviewText('');
     setSending(true);
 
     try {
@@ -709,6 +833,19 @@ export function AiChatPanel({
     }
   };
 
+  const canClearChat =
+    messages.length > 0 || Boolean(input.trim()) || Boolean(error) || isRecording;
+
+  const handleClearChat = () => {
+    cancelVoiceInput();
+    setMessages([]);
+    setAppliedSummary({});
+    setInput('');
+    setLivePreviewText('');
+    setError(null);
+    saveChatState(storageKey, { messages: [], appliedSummary: {} });
+  };
+
   return (
     <div className="flex h-[calc(100vh-13rem)] min-h-[460px] flex-col rounded-xl border border-poe-border bg-poe-panel p-4 sm:p-5">
       <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
@@ -723,22 +860,16 @@ export function AiChatPanel({
           <span className="rounded border border-poe-border bg-poe-bg px-2 py-0.5 font-mono text-[10px] text-zinc-400">
             {provider === 'gemini' ? 'Google AI Studio' : 'Groq'} · {model}
           </span>
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setMessages([]);
-                setAppliedSummary({});
-                setError(null);
-                saveChatState(storageKey, { messages: [], appliedSummary: {} });
-              }}
-              title="Borrar el historial guardado de esta build y set"
-              className="inline-flex items-center gap-1 rounded border border-poe-border bg-poe-bg px-2 py-0.5 text-[10px] text-zinc-400 hover:border-zinc-500 hover:text-zinc-200"
-            >
-              <Trash2 className="h-3 w-3" />
-              Limpiar
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={!canClearChat || sending}
+            onClick={handleClearChat}
+            title="Limpiar la conversación, el borrador y el historial guardado de esta build y set"
+            className="inline-flex items-center gap-1.5 rounded-md border border-red-500/35 bg-red-500/10 px-2.5 py-1 text-[11px] font-medium text-red-200 transition hover:border-red-400/70 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Limpiar chat
+          </button>
         </div>
       </div>
 

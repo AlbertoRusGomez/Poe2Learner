@@ -13,6 +13,7 @@ import {
 import { isTwoHandedWeapon } from '../optimizer/buildAnalyzer';
 import {
   computeBuildConstraints,
+  estimateSpiritReservation,
   getBasicOrWeaponInnateInfo,
   isSpiritGemName,
   parseAttributeDeltaFromText,
@@ -628,7 +629,13 @@ export function validateAiReport(
       /\b(añad(?:e|ir)|agreg(?:a|ar)|equip(?:a|ar)|coloc(?:a|ar)|pon(?:er)?|insert(?:a|ar)|reemplaz(?:a|ar)|sustituy(?:e|r)|add|use|replace)\b/i.test(
         combinedText
       );
-    const removesActiveSpiritGem = activeSpiritNamesLower.some((sName) =>
+    const addedSpiritGem = SPIRIT_CANDIDATES.find(
+      (g) =>
+        recTextLower.includes(g) &&
+        !equippedSkillNamesLower.has(g) &&
+        isSpiritGemName(g)
+    );
+    const removedSpiritGem = activeSpiritNamesLower.find((sName) =>
       new RegExp(
         `\\b(libera(?:r)?|quit(?:a|ar)|retir(?:a|ar)|elimin(?:a|ar)|desactiv(?:a|ar)|reemplaz(?:a|ar)|sustituy(?:e|r)|swap|free|remove|replace)\\b[^.;,\\n]{0,30}\\b${escapeRegExp(
           sName
@@ -636,6 +643,7 @@ export function validateAiReport(
         'i'
       ).test(combinedText)
     );
+    const removesActiveSpiritGem = Boolean(removedSpiritGem);
     const addsFlatSpirit = /\+\s*\d+\s*(?:to\s+|de\s+)?(?:spirit|esp[íi]ritu)\b/i.test(
       combinedText
     );
@@ -643,25 +651,39 @@ export function validateAiReport(
       constraints.spirit.unreserved !== null
         ? constraints.spirit.unreserved <= 15
         : constraints.spirit.spiritSkills.length >= 2;
-    if (proposesAddingNewGem && spiritTight && !removesActiveSpiritGem && !addsFlatSpirit) {
-      const addedSpiritGem = SPIRIT_CANDIDATES.find(
-        (g) =>
-          recTextLower.includes(g) &&
-          !equippedSkillNamesLower.has(g) &&
-          isSpiritGemName(g)
-      );
-      if (addedSpiritGem) {
-        const displayGemName = addedSpiritGem
-          .replace(/\b[a-z]/g, (ch) => ch.toUpperCase())
-          .replace(/\b(On|Of|The)\b/g, (w) => w.toLowerCase());
+    if (proposesAddingNewGem && addedSpiritGem && !addsFlatSpirit) {
+      const displayGemName = addedSpiritGem
+        .replace(/\b[a-z]/g, (ch) => ch.toUpperCase())
+        .replace(/\b(On|Of|The)\b/g, (w) => w.toLowerCase());
+      const addCost = estimateSpiritReservation(addedSpiritGem);
+      const freedCost = removedSpiritGem ? estimateSpiritReservation(removedSpiritGem) : 0;
+
+      if (removesActiveSpiritGem && addCost > freedCost) {
+        const netDelta = freedCost - addCost;
+        const projected =
+          constraints.spirit.unreserved !== null
+            ? constraints.spirit.unreserved + netDelta
+            : null;
+        if (projected === null || projected < 0) {
+          warnings.push(
+            `Déficit de Spirit real: "${displayGemName}" (~${addCost} Spirit) cuesta más de lo que libera "${removedSpiritGem}" (~${freedCost} Spirit)${projected !== null ? `, quedando en ~${projected} Spirit libre` : ''}. Necesitas +${Math.abs(netDelta)} Spirit adicional o quitar otra gema de reserva.`
+          );
+        }
+      } else if (spiritTight && !removesActiveSpiritGem) {
         const marginText =
           constraints.spirit.unreserved !== null
             ? `tienes ${constraints.spirit.unreserved} libre de ${constraints.spirit.total} Spirit`
             : `tienes ${constraints.spirit.spiritSkills.length} gemas de Spirit activas (~${constraints.spirit.total} total sin reserva exportada)`;
         warnings.push(
-          `Presupuesto de Spirit ajustado: ${marginText}. Para usar "${displayGemName}", libera Spirit quitando una gema de reserva real (${constraints.spirit.spiritSkills.map((s) => s.name).join(', ') || 'aura/herald'}) o añade +Spirit en equipo.`
+          `Presupuesto de Spirit ajustado: ${marginText}. Para usar "${displayGemName}" (~${addCost} Spirit), libera Spirit quitando una gema de reserva real (${constraints.spirit.spiritSkills.map((s) => s.name).join(', ') || 'aura/herald'}) o añade +Spirit en equipo.`
         );
       }
+    }
+
+    if (/\bmeta[-\s]?gem\s+(?:supercritical|pinpoint critical|magnified area|concentrated area|rapid attacks|cold mastery|elemental armament)\b/i.test(combinedText)) {
+      warnings.push(
+        'Ojo: Supercritical/Magnified Area/Cold Mastery son gemas de soporte (0 Spirit), NO Meta-gems.'
+      );
     }
 
     if (

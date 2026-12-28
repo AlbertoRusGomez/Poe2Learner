@@ -265,3 +265,101 @@ export function buildResistanceReports(
 
   return reports;
 }
+
+export interface StatProjectionEntry {
+  key: string;
+  label: string;
+  before: number;
+  after: number;
+  delta: number;
+}
+
+export interface ResistanceProjectionEntry {
+  element: ResistanceElement;
+  label: string;
+  beforeCurrent: number;
+  beforeOvercap: number;
+  afterCurrent: number;
+  afterOvercap: number;
+  deltaTotal: number;
+}
+
+export interface ProjectedStatsComparison {
+  resistances: ResistanceProjectionEntry[];
+  vitals: StatProjectionEntry[];
+  hasAnyChange: boolean;
+}
+
+/**
+ * Projects before -> after resistances and core vitals when comparing the current build
+ * against a patched proposed build (using real gear/rune/jewel deltas applied on top of
+ * the imported computedStats baseline).
+ */
+export function projectStatsComparison(
+  currentBuild: CharacterBuild,
+  proposedBuild: CharacterBuild,
+  weaponSet: ActiveWeaponSet = 1
+): ProjectedStatsComparison {
+  const beforeGear = computeGearContributions(currentBuild, weaponSet);
+  const afterGear = computeGearContributions(proposedBuild, weaponSet);
+
+  const elements: ResistanceElement[] = ['fire', 'cold', 'lightning', 'chaos'];
+  const resistances: ResistanceProjectionEntry[] = elements.map((el) => {
+    const baseStat = currentBuild.computedStats.resistances[el];
+    const beforeTotal = baseStat.current + Math.max(0, baseStat.overcap);
+    const deltaTotal = Math.round(afterGear.resistances[el] - beforeGear.resistances[el]);
+    const afterTotal = beforeTotal + deltaTotal;
+    const afterCurrent = Math.min(RESISTANCE_CAP, afterTotal);
+    const afterOvercap = Math.max(0, afterTotal - RESISTANCE_CAP);
+    return {
+      element: el,
+      label: RESISTANCE_LABELS[el],
+      beforeCurrent: baseStat.current,
+      beforeOvercap: Math.max(0, baseStat.overcap),
+      afterCurrent,
+      afterOvercap,
+      deltaTotal,
+    };
+  });
+
+  const deltaLife = Math.round(afterGear.flatLife - beforeGear.flatLife);
+  const deltaEs = Math.round(afterGear.flatEs - beforeGear.flatEs);
+  const deltaMana = Math.round(afterGear.flatMana - beforeGear.flatMana);
+  const deltaMs = Math.round(afterGear.movementSpeedPct - beforeGear.movementSpeedPct);
+
+  const vitals: StatProjectionEntry[] = [
+    {
+      key: 'life',
+      label: 'Vida (Life)',
+      before: Math.round(currentBuild.computedStats.life),
+      after: Math.round(currentBuild.computedStats.life + deltaLife),
+      delta: deltaLife,
+    },
+    {
+      key: 'es',
+      label: 'Energy Shield',
+      before: Math.round(currentBuild.computedStats.energyShield),
+      after: Math.round(currentBuild.computedStats.energyShield + deltaEs),
+      delta: deltaEs,
+    },
+    {
+      key: 'mana',
+      label: 'Maná',
+      before: Math.round(currentBuild.computedStats.mana),
+      after: Math.round(currentBuild.computedStats.mana + deltaMana),
+      delta: deltaMana,
+    },
+    {
+      key: 'ms',
+      label: 'Movement Speed (botas)',
+      before: Math.round(beforeGear.movementSpeedPct),
+      after: Math.round(afterGear.movementSpeedPct),
+      delta: deltaMs,
+    },
+  ];
+
+  const hasAnyChange =
+    resistances.some((r) => r.deltaTotal !== 0) || vitals.some((v) => v.delta !== 0);
+
+  return { resistances, vitals, hasAnyChange };
+}
