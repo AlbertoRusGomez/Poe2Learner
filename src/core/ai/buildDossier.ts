@@ -66,7 +66,12 @@ REGLAS ANTI-ALUCINACIÓN:
 - Revisa también nivel y calidad de gemas: si una gema principal tiene "quality" < 20 (o null = no registrada, verificar), recomienda subir su calidad al 20% con Gemcutter's Prism; si "lv" < 20, recomienda subirla a Lv 20 con Uncut Skill Gems.
 - En árbol y proposedChanges.passiveTreeChanges, usa SOLO IDs numéricos y nombres presentes en "tree" del dossier.
 - Si una joya habilita nodos desconectados (enablesDisconnected, From Nothing, Controlled Metamorphosis), NO recomiendes quitar esos nodos salvo que también recomiendes cambiar o retirar esa joya; si no, queda un hueco de joya muerto.
-- Prioriza según "prefs" y "goal" si existen. Respeta TODAS las "prefs" como restricciones conjuntas: si coexisten p. ej. Crítico + Supervivencia, NO elijas nodos con penalizaciones defensivas (reduced/less Armour, Evasion, Energy Shield, Life o Resistencias). Lee todos los "stats" de cada nodo antes de recomendarlo y advierte de cualquier trade-off negativo. Responde en español.
+- Prioriza según "prefs" y "goal" si existen. Respeta TODAS las "prefs" como restricciones conjuntas: si coexisten p. ej. Crítico + Supervivencia, NO elijas nodos con penalizaciones defensivas (reduced/less Armour, Evasion, Energy Shield, Life o Resistencias). Lee todos los "stats" de cada nodo antes de recomendarlo y advierte de cualquier trade-off negativo.
+- VIABILIDAD Y SINERGIAS REALES: antes de recomendar una Meta-gem o sinergia nueva (p. ej. Cast on Critical, Cast on Elemental Ailment, Herald, etc.), evalúa con los datos completos del dossier si la build REALMENTE la sostiene:
+  * Requisitos de STR/DEX/INT a nivel alto de gema (las Meta-gems azules/híbridas como Cast on Critical exigen mucha Inteligencia al subir de nivel; si la build va centrada en DEX/STR o tiene margen bajo de INT, advierte o descarta la opción).
+  * Escalado y generación real de energía/trigger (Crit Chance + Hit Chance + Attack/Cast Rate reales para Cast on Critical; frecuencia de freezes/shocks/ignites para Cast on Elemental Ailment; sinergia con las Keystones, Ascendancy e ítems únicos equipados).
+  * Sostenimiento de Spirit, Maná/Mana Regen y coste por segundo. Si una sinergia NO es viable para esta build, dilo explícitamente en lugar de forzarla.
+- Responde en español.
 
 Devuelve ÚNICAMENTE JSON válido (sin markdown):
 {"executiveSummary":"2-3 frases","strengths":["..."],"weaknesses":["..."],"quickWins":["..."],"equipmentRecommendations":[{"title":"","priority":"critical|high|medium|low","category":"equipment","target":"slot/nombre","currentIssue":"","recommendedChange":"","expectedImpact":""}],"passiveTreeRecommendations":[{"title":"","priority":"critical|high|medium|low","category":"passive_tree","target":"nombre exacto de tree o área","currentIssue":"","recommendedChange":"","expectedImpact":""}],"gemsRecommendations":[{"title":"","priority":"critical|high|medium|low","category":"gems","target":"habilidad exacta","currentIssue":"","recommendedChange":"","expectedImpact":""}],"proposedChanges":{"equipmentChanges":[{"slot":"boots","action":"replace|craft|add_rune|swap_mod","newName":"","newBaseType":"","newRarity":"rare","newIlvl":82,"addPrefixes":[],"removePrefixes":[],"addSuffixes":[],"removeSuffixes":[],"addRunes":[],"removeRunes":[],"reason":""}],"skillChanges":[{"skillName":"","newLevel":20,"newQuality":20,"addSupports":[],"removeSupports":[],"reason":""}],"passiveTreeChanges":{"addNodeIds":[],"removeNodeIds":[],"attributeChanges":[{"nodeId":0,"choice":"str|dex|int"}],"summary":""}}}
@@ -78,9 +83,49 @@ export interface BuiltAiPromptPayload {
   groundedContextSummary: AiAnalysisReport['groundedContextSummary'];
 }
 
+function isCleanModText(text: string): boolean {
+  const trimmed = text.trim();
+  return Boolean(trimmed) && !/^<[^>]+>$/.test(trimmed) && !/modrange/i.test(trimmed);
+}
+
+function extractExtendedCombatStats(build: CharacterBuild): Record<string, number | string> {
+  const ext = build.computedStats.extendedStats;
+  if (!ext) return {};
+  const out: Record<string, number | string> = {};
+  const pick = (outKey: string, keys: string[], format?: 'int' | 'dec' | 'pct') => {
+    for (const k of keys) {
+      const v = ext[k];
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        if (format === 'pct') out[outKey] = `${v.toFixed(1)}%`;
+        else if (format === 'dec') out[outKey] = Number(v.toFixed(2));
+        else out[outKey] = Math.round(v);
+        return;
+      }
+    }
+  };
+  pick('ehp', ['EffectiveHitPool', 'TotalEHP'], 'int');
+  pick('physMaxHit', ['PhysicalMaximumHitTaken', 'PhysMaxHit'], 'int');
+  pick('chaosMaxHit', ['ChaosMaximumHitTaken', 'ChaosMaxHit'], 'int');
+  pick('critChance', ['CritChance', 'PreEffectiveCritChance'], 'pct');
+  pick('critMulti', ['CritMultiplier'], 'pct');
+  pick('hitChance', ['HitChance'], 'pct');
+  pick('attackCastRate', ['Speed'], 'dec');
+  pick('avgDmg', ['AverageDamage'], 'int');
+  pick('evadeChance', ['EvadeChance', 'MeleeEvadeChance'], 'pct');
+  pick('deflectChance', ['DeflectChance'], 'pct');
+  pick('blockChance', ['BlockChance', 'EffectiveBlockChance'], 'pct');
+  pick('manaRegen', ['ManaRegen', 'ManaRegenRecovery'], 'dec');
+  pick('lifeRegen', ['LifeRegen', 'LifeRegenRecovery'], 'dec');
+  pick('manaCost', ['ManaCost'], 'int');
+  pick('manaCostPerSec', ['ManaCostPerSecond', 'ManaPerSecondCost'], 'dec');
+  pick('moveSpeedMod', ['EffectiveMovementSpeedMod', 'MovementSpeedMod'], 'pct');
+  return out;
+}
+
 /**
- * Constructs a grounded, token-efficient JSON dossier combining deterministic equipment audit,
- * official GGG passive tree node descriptions, jewels, attributes, and skill/support gems.
+ * Constructs a grounded, rich JSON dossier combining full equipment mods (including uniques,
+ * implicits & rune effects), extended PoB2 combat stats, official GGG passive tree node stats,
+ * jewels, Spirit/attribute constraints, and skill/support gems.
  */
 export function buildAiAnalysisPrompt(
   build: CharacterBuild,
@@ -119,6 +164,13 @@ export function buildAiAnalysisPrompt(
       const slotGranted = constraints.itemGrantedSkills
         .filter((g) => g.slot === slotEntry.slot)
         .map((g) => g.skillName);
+      const cleanImplicits = item.implicits.map((m) => m.text).filter(isCleanModText);
+      const cleanPrefixes = item.prefixes.map((m) =>
+        item.rarity === 'unique' ? m.text : `T${m.tier}:${m.text}`
+      ).filter(isCleanModText);
+      const cleanSuffixes = item.suffixes.map((m) =>
+        item.rarity === 'unique' ? m.text : `T${m.tier}:${m.text}`
+      ).filter(isCleanModText);
       return {
         slot: slotEntry.slot,
         score: slotEntry.score,
@@ -137,6 +189,7 @@ export function buildAiAnalysisPrompt(
             }
           : {}),
         ...(slotGranted.length > 0 ? { grantsSkills: slotGranted } : {}),
+        ...(cleanImplicits.length > 0 ? { imp: cleanImplicits } : {}),
         ...(item.rarity !== 'unique'
           ? {
               affixCap: `${item.prefixes.length}/3P ${item.suffixes.length}/3S (${
@@ -144,10 +197,14 @@ export function buildAiAnalysisPrompt(
                   ? 'FULL'
                   : `${slotEntry.openPrefixes}P/${slotEntry.openSuffixes}S free`
               })`,
-              p: item.prefixes.map((m) => `T${m.tier}:${m.text}`),
-              s: item.suffixes.map((m) => `T${m.tier}:${m.text}`),
+              p: cleanPrefixes,
+              s: cleanSuffixes,
             }
-          : {}),
+          : {
+              ...(cleanPrefixes.length > 0 || cleanSuffixes.length > 0
+                ? { uniqueMods: [...cleanPrefixes, ...cleanSuffixes].slice(0, 10) }
+                : {}),
+            }),
         ...(msMod ? { msPct: msMod.value } : {}),
         ...(slotEntry.slot === 'weapon1' &&
         /two[- ]hand|bow|crossbow|quarterstaff|warstaff|staff|stave|longsword|great\s*(?:sword|blade|axe|hammer)|maul|halberd|agnar/i.test(
@@ -156,7 +213,7 @@ export function buildAiAnalysisPrompt(
           ? { twoHanded: true, offHandOccupied: true }
           : {}),
         ...(item.runes && item.runes.length > 0
-          ? { runes: item.runes.map((r) => r.name) }
+          ? { runes: item.runes.map((r) => (r.effect ? `${r.name}: ${r.effect}` : r.name)) }
           : {}),
         ...(slotEntry.issues.length > 0
           ? { issues: slotEntry.issues.map((i) => i.title) }
@@ -169,13 +226,15 @@ export function buildAiAnalysisPrompt(
     name: jewel.name,
     rarity: jewel.rarity,
     ...(jewel.enablesDisconnected ? { enablesDisconnected: true } : {}),
-    stats: jewel.stats.slice(0, 3),
+    stats: jewel.stats.filter(isCleanModText).slice(0, 5),
   }));
 
   const preferenceLabels = preferences.map((id) => {
     const found = AI_PREFERENCE_OPTIONS.find((opt) => opt.id === id);
     return found ? found.label : id;
   });
+
+  const extendedCombat = extractExtendedCombatStats(build);
 
   const dossier = {
     prefs: preferenceLabels,
@@ -194,6 +253,7 @@ export function buildAiAnalysisPrompt(
       eva: build.computedStats.evasion,
       arm: build.computedStats.armour,
       dps: build.computedStats.dpsEstimate,
+      ...extendedCombat,
       res: {
         fire: `${equipmentAnalysis.resistances.fire.current}%(+${equipmentAnalysis.resistances.fire.overcap})`,
         cold: `${equipmentAnalysis.resistances.cold.current}%(+${equipmentAnalysis.resistances.cold.overcap})`,
@@ -240,17 +300,20 @@ export function buildAiAnalysisPrompt(
       asc: passiveAnalysis.ascendancyNodes.map((n) => ({
         id: n.id,
         name: n.name,
+        ...(n.stats.length > 0 ? { stats: n.stats.slice(0, 4).join(' | ') } : {}),
       })),
       ks: passiveAnalysis.keystones.map((n) => ({
         id: n.id,
         name: n.name,
+        ...(n.stats.length > 0 ? { stats: n.stats.slice(0, 4).join(' | ') } : {}),
       })),
-      notables: passiveAnalysis.notables.slice(0, 16).map((n) => ({
+      notables: passiveAnalysis.notables.slice(0, 30).map((n) => ({
         id: n.id,
         name: n.name,
+        ...(n.stats.length > 0 ? { stats: n.stats.slice(0, 3).join(' | ') } : {}),
       })),
       jewels,
-      nearby: passiveAnalysis.nearbySuggestions.slice(0, 8).map((n) => ({
+      nearby: passiveAnalysis.nearbySuggestions.slice(0, 10).map((n) => ({
         id: n.id,
         name: n.name,
         kind: n.kind,
@@ -619,7 +682,8 @@ export function buildAiChatSystemPrompt(
   weaponSet: ActiveWeaponSet,
   report: AiAnalysisReport | null,
   preferences: AiOptimizationPreference[],
-  treeData?: PassiveTreeData | null
+  treeData?: PassiveTreeData | null,
+  passiveAnalysis?: PassiveTreeAnalysis | null
 ): string {
   const prefLabels = preferences
     .map((id) => AI_PREFERENCE_OPTIONS.find((opt) => opt.id === id)?.label ?? id)
@@ -630,11 +694,78 @@ export function buildAiChatSystemPrompt(
   const grantedBySkillName = new Map(
     constraints.itemGrantedSkills.map((g) => [g.skillName.trim().toLowerCase(), g])
   );
+
+  // Full gear details including implicits, all clean affixes, unique mods, and rune effects
   const gearLines = EQUIPMENT_SLOTS.map((slot) => {
     const item = equipment[slot];
     if (!item) return `- ${slot}: vacío`;
-    return `- ${slot}: ${item.name} (${item.rarity}, iLvl ${item.ilvl}, ${item.prefixes.length}P/${item.suffixes.length}S)`;
+    const mods = [
+      ...item.implicits.map((m) => `[Imp] ${m.text}`),
+      ...item.prefixes.map((m) => m.text),
+      ...item.suffixes.map((m) => m.text),
+    ].filter(isCleanModText);
+    const runeTexts = (item.runes ?? []).map((r) =>
+      r.effect ? `${r.name} (${r.effect})` : r.name
+    );
+    const parts: string[] = [
+      `${item.name} (${item.rarity}, ${item.baseType}, iLvl ${item.ilvl}, ${item.prefixes.length}P/${item.suffixes.length}S)`,
+    ];
+    if (mods.length > 0) parts.push(`mods: ${mods.slice(0, 10).join('; ')}`);
+    if (runeTexts.length > 0) parts.push(`runas: ${runeTexts.join('; ')}`);
+    return `- ${slot}: ${parts.join(' | ')}`;
   }).join('\n');
+
+  // Extended PoB2 combat metrics (crit, hit chance, attack/cast rate, EHP, mana regen, etc.)
+  const extCombat = extractExtendedCombatStats(build);
+  const extCombatText = Object.entries(extCombat)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join(', ');
+
+  // Passive tree context (Ascendancy, Keystones, Notables & Jewels with real stats)
+  const formatNodes = (
+    nodes: Array<{ name: string; stats: string[] }> | undefined,
+    limit: number
+  ) =>
+    (nodes ?? [])
+      .slice(0, limit)
+      .map((n) => (n.stats.length > 0 ? `${n.name} (${n.stats.slice(0, 3).join('; ')})` : n.name))
+      .join(' | ');
+
+  let ascLine = formatNodes(passiveAnalysis?.ascendancyNodes, 12);
+  let ksLine = formatNodes(passiveAnalysis?.keystones, 10);
+  let notableLine = formatNodes(passiveAnalysis?.notables, 22);
+
+  if (!passiveAnalysis && treeData && treeData.nodeMap.size > 0) {
+    const allIds = new Set<number>([
+      ...build.passiveTree.allocatedNodeIds,
+      ...(build.passiveTree.weaponSet1NodeIds ?? []),
+      ...(build.passiveTree.weaponSet2NodeIds ?? []),
+    ]);
+    const asc: Array<{ name: string; stats: string[] }> = [];
+    const ks: Array<{ name: string; stats: string[] }> = [];
+    const nots: Array<{ name: string; stats: string[] }> = [];
+    for (const id of allIds) {
+      const node = treeData.nodeMap.get(id);
+      if (!node) continue;
+      if (node.ascendancyId || node.ascendancyName || node.kind === 'ascendancy') {
+        asc.push({ name: node.name, stats: node.stats });
+      } else if (node.kind === 'keystone') {
+        ks.push({ name: node.name, stats: node.stats });
+      } else if (node.kind === 'notable') {
+        nots.push({ name: node.name, stats: node.stats });
+      }
+    }
+    ascLine = formatNodes(asc, 12);
+    ksLine = formatNodes(ks, 10);
+    notableLine = formatNodes(nots, 22);
+  }
+
+  const jewelLines = Object.values(build.passiveTree.jewels ?? {})
+    .map((j) => {
+      const st = j.stats.filter(isCleanModText).slice(0, 4).join('; ');
+      return `${j.name}${j.enablesDisconnected ? ' [nodos desconectados]' : ''}${st ? ` (${st})` : ''}`;
+    })
+    .join(' | ');
 
   const skillLines = build.skills
     .map((s) => {
@@ -644,13 +775,30 @@ export function buildAiChatSystemPrompt(
       if (basicInfo) tags.push('BÁSICA/INNATA 0 Spirit · NO QUITAR');
       else if (s.isSpiritSkill || isSpiritGemName(s.name)) tags.push('SPIRIT');
       if (granted) tags.push(`INNATA de ${granted.slot}:${granted.itemName}`);
-      return `- ${s.name} Lv${s.level}${s.quality !== undefined ? ` Q${s.quality}%` : ' (calidad no reg.)'}${tags.length ? ` [${tags.join(' | ')}]` : ''}: [${s.supports.join(', ')}]`;
+      return `- ${s.name} Lv${s.level}${s.quality !== undefined ? ` Q${s.quality}%` : ' (calidad no reg.)'}${s.dps ? ` ~${Math.round(s.dps)} DPS` : ''}${tags.length ? ` [${tags.join(' | ')}]` : ''}: [${s.supports.join(', ')}]`;
     })
     .join('\n');
 
   const constraintsText = formatConstraintsForPrompt(constraints);
 
-  return `Eres un coach experto en Path of Exile 2 (PoE2). Responde SIEMPRE en español, de forma concisa, práctica y directa (máximo ~200 palabras salvo que el usuario pida más detalle).
+  const reportContext = report
+    ? [
+        `Resumen del último informe IA:\n${report.executiveSummary}`,
+        report.equipmentRecommendations.length > 0
+          ? `Cambios equipo en informe: ${report.equipmentRecommendations.map((r) => `${r.target ?? ''}:${r.title}`).join(' | ')}`
+          : '',
+        report.gemsRecommendations.length > 0
+          ? `Cambios gemas en informe: ${report.gemsRecommendations.map((r) => r.title).join(' | ')}`
+          : '',
+        report.passiveTreeRecommendations.length > 0
+          ? `Cambios árbol en informe: ${report.passiveTreeRecommendations.map((r) => r.title).join(' | ')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : '';
+
+  return `Eres un coach experto en Path of Exile 2 (PoE2). Responde SIEMPRE en español, de forma concisa, práctica y directa (máximo ~220 palabras salvo que el usuario pida más detalle).
 Usa únicamente mecánicas reales de PoE2:
 - Los objetos raros tienen máximo 3 prefijos y 3 sufijos (NUNCA 4P/4S).
 - NO existe Crafting Bench de PoE1, NO existen enlaces en armaduras/armas (no hables de "6-socket armor" ni de enlazar dos habilidades activas juntas en el mismo equipo). Cada habilidad activa tiene hasta 5 engarces independientes de gemas de asistencia.
@@ -658,28 +806,35 @@ Usa únicamente mecánicas reales de PoE2:
 - Para triggers en PoE2 usa EXCLUSIVAMENTE esta lista cerrada real: Cast on Critical, Cast on Elemental Ailment, Cast on Block, Cast on Charm Use, Cast on Dodge, Cast on Melee Kill, Cast on Melee Stun, Cast on Minion Death, Curse on Block. No existe ninguna otra gema de trigger.
 - Mecánica Meta-gems PoE2: cuando uses una Meta-gem (ej. Cast on Critical), la Spell disparada (ej. Ice Nova) se engarza DENTRO de Cast on Critical y las gemas de soporte también se engarzan en Cast on Critical (NO dentro de Ice Nova). NUNCA recomiendes una Spell activa (como Cold Snap / Snap) como gema de soporte.
 - Para soportes usa ÚNICAMENTE nombres REALES de PoE2 (ej. Magnified Area, NO "Increased Area of Effect"; Concentrated Area, NO "Concentrated Effect"; Pinpoint Critical, NO "Increased Critical Hit Chance"; Supercritical, NO "Increased Critical Hit Damage"; Rapid Attacks, NO "Faster Attacks"; Elemental Armament, NO "Elemental Damage with Attacks").
+- Evalúa la VIABILIDAD REAL antes de recomendar una sinergia o Meta-gem: comprueba si tus stats (Crit Chance, Hit Chance, Attack/Cast Rate, Mana Regen, Spirit), atributos (especialmente INT alta para Meta-gems azules a nivel alto), equipo único y nodos del árbol realmente la sostienen. Si no es viable, dilo claramente.
 - MÁXIMO 1 propuesta por slot de equipo (nunca sugieras dos botas/anillos diferentes en la misma respuesta).
 - Respeta el Espíritu (Spirit) disponible: NO sugieras añadir una gema de Spirit / Meta-gem sin liberar otra gema de Spirit o sumar +Spirit en equipo/árbol.
-- NO recomiendes quitar una habilidad marcada como INNATA de equipo sin recomendar reemplazar también la pieza que la otorga.
+- NO recomiendes quitar una habilidad marcada como INNATA de equipo sin recomendar reemplazar también la pieza que la otorga, ni quitar ataques básicos/innatas de arma (0 Spirit).
 - Respeta requisitos de Fuerza, Destreza e Inteligencia (STR/DEX/INT) al sugerir cambiar piezas con atributos o nodos del árbol.
 - Si recomiendas añadir una gema activa nueva, indica explícitamente si va en un hueco libre o qué gema equipada quitar/reemplazar.
 Formato: usa listas limpias con guiones y negritas simples si hace falta; NO uses etiquetas HTML como <br> ni tablas complejas.
 
 Build actual: ${build.name} (Lvl ${build.level} ${build.ascendancy ?? build.class}, SET ${weaponSet === 1 ? 'I' : weaponSet === 2 ? 'II' : 'III'})
-Stats: Life ${build.computedStats.life}, ES ${build.computedStats.energyShield}, Mana ${build.computedStats.mana}, Evasion ${build.computedStats.evasion}, DPS est. ${build.computedStats.dpsEstimate}
+Stats: Life ${build.computedStats.life}, ES ${build.computedStats.energyShield}, Mana ${build.computedStats.mana}, Evasion ${build.computedStats.evasion}, Armour ${build.computedStats.armour}, DPS est. ${build.computedStats.dpsEstimate}${extCombatText ? ` | Combate/PoB2: ${extCombatText}` : ''}
 Resistencias: Fire ${build.computedStats.resistances.fire.current}% (+${build.computedStats.resistances.fire.overcap}%), Cold ${build.computedStats.resistances.cold.current}% (+${build.computedStats.resistances.cold.overcap}%), Lightning ${build.computedStats.resistances.lightning.current}% (+${build.computedStats.resistances.lightning.overcap}%), Chaos ${build.computedStats.resistances.chaos.current}%
 Preferencias activas del usuario: ${prefLabels || 'ninguna específica'}
 
 Restricciones reales de la build (Espíritu, Atributos, Skills innatas):
 ${constraintsText}
 
-Equipo:
+Equipo completo (mods, implícitos y runas):
 ${gearLines}
+
+Árbol de pasivas y joyas:
+- Ascendancy: ${ascLine || 'no cargada'}
+- Keystones: ${ksLine || 'ninguna'}
+- Notables principales: ${notableLine || 'no cargados'}
+- Joyas: ${jewelLines || 'ninguna'}
 
 Gemas y soportes actuales (NO sugieras añadir soportes que ya estén en la misma habilidad):
 ${skillLines}
 
-${report ? `Resumen del último informe IA:\n${report.executiveSummary}` : ''}
+${reportContext}
 
 Cuando el usuario pida priorizar AoE, single target, supervivencia o bajo presupuesto, da cambios concretos indicando qué slot/gema/zona del árbol cambiar y el impacto esperado.`;
 }

@@ -1952,6 +1952,7 @@ export function AiAnalysisPanel({
                 onApplyToReport={handleApplyChatToReport}
                 onSwitchToReport={() => setSubTab('report')}
                 treeData={cachedTree}
+                passiveAnalysis={passiveAnalysis}
               />
             )}
 

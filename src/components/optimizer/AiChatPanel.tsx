@@ -14,6 +14,7 @@ import { sendAiChatMessage, transcribeAudioForChat } from '@/core/ai/aiService';
 import { sanitizeInvalidPoE2GemMentions } from '@/core/ai/aiValidator';
 import { buildAiChatSystemPrompt } from '@/core/ai/buildDossier';
 import type { PassiveTreeData } from '@/core/passive-tree/treeData';
+import type { PassiveTreeAnalysis } from '@/types/analysis';
 import type {
   ActiveWeaponSet,
   AiAnalysisReport,
@@ -35,6 +36,61 @@ interface AiChatPanelProps {
   onApplyToReport?: (userQuestion: string, assistantReply: string) => Promise<string>;
   onSwitchToReport?: () => void;
   treeData?: PassiveTreeData | null;
+  passiveAnalysis?: PassiveTreeAnalysis | null;
+}
+
+const CHAT_STORAGE_PREFIX = 'poe2-ai-chat:';
+const MAX_PERSISTED_MESSAGES = 60;
+
+interface StoredChatState {
+  messages: AiChatMessage[];
+  appliedSummary: Record<string, string>;
+}
+
+function getChatStorageKey(buildId: string, weaponSet: ActiveWeaponSet): string {
+  return `${CHAT_STORAGE_PREFIX}${buildId}:set-${weaponSet}`;
+}
+
+function loadChatState(storageKey: string): StoredChatState {
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return { messages: [], appliedSummary: {} };
+    const parsed = JSON.parse(raw) as Partial<StoredChatState>;
+    const messages = Array.isArray(parsed.messages)
+      ? parsed.messages.filter(
+          (m): m is AiChatMessage =>
+            Boolean(m) &&
+            typeof m.id === 'string' &&
+            (m.role === 'user' || m.role === 'assistant') &&
+            typeof m.content === 'string'
+        )
+      : [];
+    const appliedSummary =
+      parsed.appliedSummary && typeof parsed.appliedSummary === 'object'
+        ? (parsed.appliedSummary as Record<string, string>)
+        : {};
+    return { messages, appliedSummary };
+  } catch {
+    return { messages: [], appliedSummary: {} };
+  }
+}
+
+function saveChatState(storageKey: string, state: StoredChatState): void {
+  try {
+    if (state.messages.length === 0) {
+      window.localStorage.removeItem(storageKey);
+      return;
+    }
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        messages: state.messages.slice(-MAX_PERSISTED_MESSAGES),
+        appliedSummary: state.appliedSummary,
+      })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 const QUICK_PROMPTS = [
@@ -197,13 +253,61 @@ export function AiChatPanel({
   onApplyToReport,
   onSwitchToReport,
   treeData,
+  passiveAnalysis,
 }: AiChatPanelProps) {
-  const [messages, setMessages] = useState<AiChatMessage[]>([]);
+  const storageKey = getChatStorageKey(build.id, activeWeaponSet);
+  const [chatState, setChatState] = useState<StoredChatState & { key: string }>(() => ({
+    key: storageKey,
+    ...loadChatState(storageKey),
+  }));
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [applyingId, setApplyingId] = useState<string | null>(null);
-  const [appliedSummary, setAppliedSummary] = useState<Record<string, string>>({});
+
+  const messages = chatState.key === storageKey ? chatState.messages : loadChatState(storageKey).messages;
+  const appliedSummary =
+    chatState.key === storageKey ? chatState.appliedSummary : loadChatState(storageKey).appliedSummary;
+
+  const setMessages = (
+    updater: AiChatMessage[] | ((prev: AiChatMessage[]) => AiChatMessage[])
+  ) => {
+    setChatState((prev) => {
+      const base = prev.key === storageKey ? prev : { key: storageKey, ...loadChatState(storageKey) };
+      const nextMessages = typeof updater === 'function' ? updater(base.messages) : updater;
+      return { ...base, key: storageKey, messages: nextMessages };
+    });
+  };
+
+  const setAppliedSummary = (
+    updater:
+      | Record<string, string>
+      | ((prev: Record<string, string>) => Record<string, string>)
+  ) => {
+    setChatState((prev) => {
+      const base = prev.key === storageKey ? prev : { key: storageKey, ...loadChatState(storageKey) };
+      const nextSummary =
+        typeof updater === 'function' ? updater(base.appliedSummary) : updater;
+      return { ...base, key: storageKey, appliedSummary: nextSummary };
+    });
+  };
+
+  // Re-hydrate chat state cleanly when switching builds or weapon sets
+  useEffect(() => {
+    setChatState((prev) =>
+      prev.key === storageKey ? prev : { key: storageKey, ...loadChatState(storageKey) }
+    );
+    setError(null);
+  }, [storageKey]);
+
+  // Persist conversation across tab switches ("Informe" <-> "Chat IA") and app restarts
+  useEffect(() => {
+    if (chatState.key !== storageKey) return;
+    saveChatState(storageKey, {
+      messages: chatState.messages,
+      appliedSummary: chatState.appliedSummary,
+    });
+  }, [chatState, storageKey]);
 
   // Voice dictation state (MediaRecorder + Groq Whisper in Electron; Web Speech API fallback in browser)
   const [isRecording, setIsRecording] = useState(false);
@@ -501,7 +605,8 @@ export function AiChatPanel({
         activeWeaponSet,
         report,
         preferences,
-        treeData
+        treeData,
+        passiveAnalysis
       );
       const res = await sendAiChatMessage({
         provider,
@@ -567,7 +672,9 @@ export function AiChatPanel({
                 setMessages([]);
                 setAppliedSummary({});
                 setError(null);
+                saveChatState(storageKey, { messages: [], appliedSummary: {} });
               }}
+              title="Borrar el historial guardado de esta build y set"
               className="inline-flex items-center gap-1 rounded border border-poe-border bg-poe-bg px-2 py-0.5 text-[10px] text-zinc-400 hover:border-zinc-500 hover:text-zinc-200"
             >
               <Trash2 className="h-3 w-3" />
