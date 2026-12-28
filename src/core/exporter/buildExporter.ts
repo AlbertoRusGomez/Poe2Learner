@@ -1,6 +1,15 @@
 import type { CharacterBuild, EquipmentSlot } from '@/types/build';
 import type { EquippedItem } from '@/types/item';
+import rawGemMetadata from '../../../data/poe2-gem-metadata.json';
+import { resolveRealPoE2SupportGem } from '../gems/gemIcons';
 import type { PassiveTreeData } from '../passive-tree/treeData';
+
+interface GemMetadataCatalog {
+  skills: Record<string, string>;
+  supports: Record<string, string>;
+}
+
+const GEM_METADATA = rawGemMetadata as GemMetadataCatalog;
 
 interface Poe2ExportInventorySlot {
   inventory_id: string;
@@ -24,9 +33,10 @@ interface Poe2ExportSkill {
 
 export interface Poe2NativeBuildFile {
   author: string;
-  name: string;
+  link?: string;
   ascendancy?: string;
   inventory_slots: Poe2ExportInventorySlot[];
+  name: string;
   passives: Poe2ExportPassive[];
   skills: Poe2ExportSkill[];
 }
@@ -44,15 +54,111 @@ const SLOT_TO_INVENTORY_ID: Record<EquipmentSlot, string> = {
   ring2: 'Ring2',
 };
 
-function toPascalToken(name: string): string {
-  return name
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/['’`]/g, '')
-    .split(/[^a-zA-Z0-9]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join('');
+/**
+ * Built-in weapon/shield default skills that are not socketable gems in the in-game Build Planner.
+ */
+const AUTO_WEAPON_SKILL_NAMES = new Set<string>([
+  'sword slash',
+  'parry',
+  'default attack',
+  'quarterstaff strike',
+  'mace strike',
+  'bow shot',
+  'crossbow shot',
+  'unarmed strike',
+  'spear stab',
+]);
+
+function normalizeGemKey(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function stripTierSuffix(normalized: string): string {
+  return normalized.replace(/\s+(?:i|ii|iii|iv|v|vi)$/i, '').trim();
+}
+
+/**
+ * Resolves a PoE2 active skill gem name to its exact authoritative GGG `Metadata/Items/Gem(s)/...` ID
+ * from `data/poe2-gem-metadata.json` (synced from PathOfBuilding-PoE2 `Gems.lua`).
+ * Returns `null` if unknown so we NEVER emit an invalid ID that breaks the in-game Build Planner.
+ */
+function resolveAuthoritativeActiveSkillId(rawName: string): string | null {
+  const norm = normalizeGemKey(rawName);
+  if (!norm || AUTO_WEAPON_SKILL_NAMES.has(norm)) return null;
+
+  const exact = GEM_METADATA.skills[norm];
+  if (exact) return exact;
+
+  // Handle apostrophe variants (e.g. "Assassins Mark" -> "Assassin's Mark")
+  const normNoApos = norm.replace(/['’`]/g, '');
+  for (const [key, id] of Object.entries(GEM_METADATA.skills)) {
+    if (key.replace(/['’`]/g, '') === normNoApos) {
+      return id;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Resolves a PoE2 support gem name to its exact authoritative GGG `Metadata/Items/Gem(s)/...` ID
+ * from `data/poe2-gem-metadata.json` (synced from PathOfBuilding-PoE2 `Gems.lua`).
+ * Returns `null` if unknown so we NEVER emit an invalid ID that breaks the in-game Build Planner.
+ */
+function resolveAuthoritativeSupportId(rawName: string): string | null {
+  const norm = normalizeGemKey(rawName);
+  if (!norm) return null;
+
+  const exact = GEM_METADATA.supports[norm];
+  if (exact) return exact;
+
+  // Try alias resolution (e.g. PoE1/generic names mapped to real PoE2 supports)
+  const aliased = resolveRealPoE2SupportGem(rawName);
+  if (aliased.canonicalName) {
+    const aliasNorm = normalizeGemKey(aliased.canonicalName);
+    if (GEM_METADATA.supports[aliasNorm]) {
+      return GEM_METADATA.supports[aliasNorm];
+    }
+  }
+
+  // Fallback without tier suffix (e.g. "Support Name I" -> "Support Name")
+  const base = stripTierSuffix(norm);
+  if (base && GEM_METADATA.supports[base]) {
+    return GEM_METADATA.supports[base];
+  }
+
+  // Handle apostrophe variants
+  const normNoApos = norm.replace(/['’`]/g, '');
+  for (const [key, id] of Object.entries(GEM_METADATA.supports)) {
+    if (key.replace(/['’`]/g, '') === normNoApos) {
+      return id;
+    }
+  }
+
+  return null;
+}
+
+function cleanModTextForBuildPlanner(rawText: string): string | null {
+  let text = rawText.trim();
+  if (!text) return null;
+  // Drop XML/PoB2 markup lines and rune/bonded pseudo-lines that break the game parser
+  if (/^<[^>]+>$/.test(text)) return null;
+  if (/^(?:bonded|rune|socketed)\s*:/i.test(text)) return null;
+  if (/modrange/i.test(text)) return null;
+
+  text = text
+    .replace(/<[^>]*>/g, '')
+    .replace(/\{[^}]*\}/g, '')
+    .replace(/^\d+\.\s*/, '')
+    // Replace "(min-max)" roll ranges with midpoint integer so text stays clean
+    .replace(/\((\d+)\s*[-–]\s*(\d+)\)/g, (_m, a, b) =>
+      String(Math.round((Number(a) + Number(b)) / 2))
+    )
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  if (!text || text.length < 3) return null;
+  return text;
 }
 
 function serializeItemSlot(
@@ -62,30 +168,49 @@ function serializeItemSlot(
   if (!item) return null;
 
   if (item.rarity === 'unique') {
+    const cleanUniqueName = item.name.replace(/\s*\([^)]*\)\s*/g, '').trim();
     return {
       inventory_id: inventoryId,
       slot_x: 0,
       slot_y: 0,
-      unique_name: item.name,
+      unique_name: cleanUniqueName,
     };
   }
 
-  const lines: string[] = [item.name];
-  const allMods = [...item.implicits, ...item.prefixes, ...item.suffixes];
-  allMods.forEach((mod, idx) => {
-    lines.push(`${idx + 1}. ${mod.text}`);
-  });
-  for (const rune of item.runes ?? []) {
-    lines.push(rune.effect ? `Rune: ${rune.name} (${rune.effect})` : `Rune: ${rune.name}`);
+  const headerName = (item.name || item.baseType || 'Rare Item')
+    .replace(/<[^>]*>/g, '')
+    .replace(/\{[^}]*\}/g, '')
+    .trim();
+  const lines: string[] = [headerName];
+  const rawMods = [...item.implicits, ...item.prefixes, ...item.suffixes];
+  const cleanMods: string[] = [];
+
+  for (const mod of rawMods) {
+    const cleaned = cleanModTextForBuildPlanner(mod.text);
+    if (!cleaned) continue;
+    cleanMods.push(cleaned);
+    if (cleanMods.length >= 6) break;
   }
 
+  cleanMods.forEach((modText, idx) => {
+    lines.push(`${idx + 1}. ${modText}`);
+  });
+
   return {
+    additional_text: lines.join('\n'),
     inventory_id: inventoryId,
+    level_interval: [Math.max(1, Math.min(100, item.ilvl)), 100],
     slot_x: 0,
     slot_y: 0,
-    level_interval: [Math.max(1, item.ilvl), 100],
-    additional_text: lines.join('\n'),
   };
+}
+
+function isExportablePassiveId(stringId: string): boolean {
+  if (!stringId || /^\d+$/.test(stringId)) return false;
+  // Exclude ascendancy start hubs and PoB2 internal quest consumption flags (*Used)
+  if (/^Ascendancy.*Start$/i.test(stringId)) return false;
+  if (/^QuestFlagRewardPassive.*Used$/i.test(stringId)) return false;
+  return true;
 }
 
 function resolveAscendancyId(
@@ -108,9 +233,20 @@ function resolveAscendancyId(
   return build.ascendancy;
 }
 
+function sanitizeBuildName(name: string, suffix?: string): string {
+  const combined = `${name}${suffix ? ` ${suffix}` : ''}`
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  // Keep name concise to avoid PoE2 Build Planner UI truncation / parsing issues
+  return combined.length > 48 ? combined.slice(0, 48).trim() : combined;
+}
+
 /**
  * Serializes a `CharacterBuild` into the native PoE2 `.build` JSON format
- * (matching the structure accepted by Mobalytics / in-game PoE2 build guides).
+ * accepted by the in-game Path of Exile 2 Build Planner.
+ * Every skill, support, and passive ID is validated against authoritative GGG catalogs
+ * so the game never rejects the file with "Unrecognised skill" or red `???`.
  */
 export function exportToNativeBuildJson(
   build: CharacterBuild,
@@ -131,42 +267,69 @@ export function exportToNativeBuildJson(
   if (set2W2) inventory_slots.push(set2W2);
 
   const passives: Poe2ExportPassive[] = [];
-  const resolvePassiveId = (numId: number): string => {
+  const seenPassives = new Set<string>();
+  const pushPassive = (numId: number, weaponSet?: 1 | 2) => {
     const node = treeData?.nodeMap.get(numId);
-    return node?.stringId ?? String(numId);
+    const stringId = node?.stringId ?? '';
+    if (!isExportablePassiveId(stringId)) return;
+    const key = `${stringId}::${weaponSet ?? 0}`;
+    if (seenPassives.has(key)) return;
+    seenPassives.add(key);
+    passives.push(weaponSet ? { id: stringId, weapon_set: weaponSet } : { id: stringId });
   };
 
   for (const id of build.passiveTree.allocatedNodeIds) {
-    passives.push({ id: resolvePassiveId(id) });
+    pushPassive(id);
   }
   for (const id of build.passiveTree.weaponSet1NodeIds ?? []) {
-    passives.push({ id: resolvePassiveId(id), weapon_set: 1 });
+    pushPassive(id, 1);
   }
   for (const id of build.passiveTree.weaponSet2NodeIds ?? []) {
-    passives.push({ id: resolvePassiveId(id), weapon_set: 2 });
+    pushPassive(id, 2);
   }
 
-  const skills: Poe2ExportSkill[] = build.skills.map((skill) => {
-    const support_skills = skill.supports.map((sup) => ({
-      id: `Metadata/Items/Gems/SupportGem${toPascalToken(sup)}`,
-    }));
+  const skills: Poe2ExportSkill[] = [];
+  const seenSkills = new Set<string>();
+  for (const skill of build.skills) {
+    const id = resolveAuthoritativeActiveSkillId(skill.name);
+    if (!id) {
+      if (!AUTO_WEAPON_SKILL_NAMES.has(normalizeGemKey(skill.name))) {
+        console.warn(`[BuildExporter] Skipping unrecognised active skill: "${skill.name}"`);
+      }
+      continue;
+    }
+    if (seenSkills.has(id)) continue;
+    seenSkills.add(id);
 
-    return {
-      id: `Metadata/Items/Gems/SkillGem${toPascalToken(skill.name)}`,
-      ...(skill.level > 1 ? { level_interval: [Math.min(skill.level * 3, 65), 100] as [number, number] } : {}),
+    const seenSupports = new Set<string>();
+    const support_skills: Array<{ id: string }> = [];
+    for (const sup of skill.supports) {
+      const supId = resolveAuthoritativeSupportId(sup);
+      if (!supId) {
+        console.warn(`[BuildExporter] Skipping unrecognised support gem: "${sup}"`);
+        continue;
+      }
+      if (seenSupports.has(supId)) continue;
+      seenSupports.add(supId);
+      support_skills.push({ id: supId });
+    }
+
+    skills.push({
+      id,
+      ...(skill.level > 1
+        ? { level_interval: [Math.min(skill.level * 3, 65), 100] as [number, number] }
+        : {}),
       ...(support_skills.length > 0 ? { support_skills } : {}),
-    };
-  });
+    });
+  }
 
-  const suffix = options?.nameSuffix ? ` ${options.nameSuffix}` : '';
+  const ascendancy = resolveAscendancyId(build, treeData);
 
   return {
-    author: options?.author ?? 'PoE2 Build Optimizer',
-    name: `${build.name}${suffix}`.trim(),
-    ...(resolveAscendancyId(build, treeData)
-      ? { ascendancy: resolveAscendancyId(build, treeData) }
-      : {}),
+    author: options?.author ?? 'Poe2Learner',
+    ...(ascendancy ? { ascendancy } : {}),
     inventory_slots,
+    name: sanitizeBuildName(build.name, options?.nameSuffix),
     passives,
     skills,
   };
@@ -178,7 +341,7 @@ export function downloadBuildFile(
   fileNameSuffix = 'optimizada'
 ): string {
   const payload = exportToNativeBuildJson(build, treeData, {
-    nameSuffix: `(${fileNameSuffix})`,
+    nameSuffix: fileNameSuffix,
   });
   const slug = build.name
     .toLowerCase()
@@ -188,7 +351,8 @@ export function downloadBuildFile(
     .replace(/^-+|-+$/g, '');
   const fileName = `${slug || 'poe2-build'}-${fileNameSuffix}.build`;
 
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+  // Compact single-line UTF-8 JSON (matching native PoE2 Build Planner `.build` files)
+  const blob = new Blob([JSON.stringify(payload)], {
     type: 'application/octet-stream',
   });
   const url = URL.createObjectURL(blob);
