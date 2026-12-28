@@ -8,6 +8,7 @@ import type {
   IlvlAnalysis,
 } from '../../types/crafting';
 import type { BaseItemDefinition } from '../../types/item';
+import { FALLBACK_POE2_LEAGUES } from '../../types/priceOverlay';
 
 const STAT_KEY_LABELS: Record<string, string> = {
   flat_life: 'Maximum Life',
@@ -360,7 +361,8 @@ function roundPct(value: number): number {
 function buildNormalBaseTradeUrl(
   slot: EquipmentSlot,
   baseName: string,
-  minIlvl: number
+  minIlvl: number,
+  league = FALLBACK_POE2_LEAGUES[0].id
 ): string {
   const payload = {
     query: {
@@ -382,9 +384,9 @@ function buildNormalBaseTradeUrl(
     },
     sort: { price: 'asc' },
   };
-  return `https://www.pathofexile.com/trade2/search/poe2/Standard?q=${encodeURIComponent(
-    JSON.stringify(payload)
-  )}`;
+  return `https://www.pathofexile.com/trade2/search/poe2/${encodeURIComponent(
+    league
+  )}?q=${encodeURIComponent(JSON.stringify(payload))}`;
 }
 
 /**
@@ -467,6 +469,7 @@ export function generateCraftingPlan(params: {
   chosenIlvl?: number;
   budgetTier?: CraftingBudgetTier;
   build?: CharacterBuild | null;
+  league?: string;
 }): CraftingPlan {
   const {
     targetSlot,
@@ -475,6 +478,7 @@ export function generateCraftingPlan(params: {
     desiredAffixIds,
     budgetTier = 'balanced',
     build = null,
+    league = FALLBACK_POE2_LEAGUES[0].id,
   } = params;
 
   const slotAffixes = getApplicableAffixesForSlot(allAffixes, targetSlot);
@@ -965,7 +969,7 @@ export function generateCraftingPlan(params: {
     pushStep({
       phase: 'anoint',
       action: 'Instilar (Anoint) una Notable en The Withered Willow antes de bloquear el ítem',
-      currencyUsed: 'Liquid Ire + Liquid Guilt + Liquid Greed',
+      currencyUsed: 'Diluted Liquid Ire + Diluted Liquid Guilt + Diluted Liquid Greed',
       expectedMod: '1 Notable Pasiva extra gratis (ej. la de tu árbol objetivo)',
       probability: 100,
       estimatedAttempts: 1,
@@ -1067,7 +1071,7 @@ export function generateCraftingPlan(params: {
     affixPool,
     steps,
     alternativeTips,
-    tradeBaseUrl: buildNormalBaseTradeUrl(targetSlot, baseItem.name, chosenIlvl),
+    tradeBaseUrl: buildNormalBaseTradeUrl(targetSlot, baseItem.name, chosenIlvl, league),
   };
 }
 

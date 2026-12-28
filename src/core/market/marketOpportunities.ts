@@ -237,9 +237,9 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
       'Greater Essence of the Mind',
       'Preserved Collarbone',
       'Adaptive Catalyst',
-      'Liquid Ire',
-      'Liquid Guilt',
-      'Liquid Greed',
+      'Diluted Liquid Ire',
+      'Diluted Liquid Guilt',
+      'Diluted Liquid Greed',
     ],
     strategyNote:
       'Añade un mod exclusivo de joyería con Preserved Collarbone e instila una Notable meta con Liquid Emotions antes de listar: el comprador ahorra pasos y paga sobreprecio.',
@@ -324,10 +324,10 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
   },
   {
     id: 'craft-weapon-high',
-    title: 'Exquisite Blade · Perfect Essence + Ancient Jawbone',
+    title: 'Imperial Sword · Perfect Essence + Ancient Jawbone',
     tier: 'high',
     slot: 'weapon1',
-    baseType: 'Exquisite Blade',
+    baseType: 'Imperial Sword',
     minIlvl: 82,
     mechanicTag: 'Perfect + Abyssal',
     demandLabel: 'Alta',
@@ -336,7 +336,7 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
     estimatedSaleEx: 1450,
     targetModTexts: [
       '140% increased Physical Damage',
-      '+3 to Level of all Attack Skills',
+      '+2 to Level of all Attack Skills',
       '22% increased Attack Speed',
     ],
     currenciesHint: [
@@ -349,10 +349,10 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
       'Soul Core of Citaqualotl',
     ],
     strategyNote:
-      'Fractura % Phys T1, aplica Perfect Essence of Battle (+3 Attack Skills en 2H), fuerza tags físicos/ataque con Omen of Homogenising Exaltation y remata con Ancient Jawbone + Omen of Abyssal Echoes.',
+      'Fractura % Phys T1, aplica Perfect Essence of Battle (+2 Attack Skills en 1H), fuerza tags físicos/ataque con Omen of Homogenising Exaltation y remata con Ancient Jawbone + Omen of Abyssal Echoes.',
     tradeQuery: {
       status: makeTradeStatus(),
-      type: 'Exquisite Blade',
+      type: 'Imperial Sword',
       filters: {
         misc_filters: { filters: { ilvl: { min: 82 } } },
       },
@@ -413,7 +413,7 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
       'Perfect Essence of the Infinite',
       'Omen of Catalysing Exaltation',
       'Adaptive Catalyst',
-      'Liquid Isolation',
+      'Concentrated Liquid Isolation',
       'Omen of Sanctification',
       'Divine Orb',
     ],

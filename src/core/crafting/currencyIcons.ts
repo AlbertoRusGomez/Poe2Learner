@@ -95,7 +95,7 @@ const CURRENCY_PATTERNS: Array<{
     kind: 'vaal',
   },
   {
-    pattern: /(liquid|distilled)\s+(ire|guilt|greed|paranoia|envy|disgust|despair|fear|isolation|suffering|emotion)/i,
+    pattern: /(ancient\s+)?(diluted|concentrated|potent)?\s*(liquid|distilled)\s+(ire|guilt|greed|paranoia|envy|disgust|despair|fear|isolation|suffering|melancholy|ferocity|contempt|emotion)/i,
     label: 'Liquid Emotion',
     iconUrl: null,
     kind: 'emotion',

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { EquipmentSlot } from '@/types';
+import { FALLBACK_POE2_LEAGUES } from '@/types/priceOverlay';
 
 export interface WishlistItem {
   id: string;
@@ -17,6 +18,25 @@ export interface WishlistItem {
 }
 
 const STORAGE_KEY = 'poe2.market.wishlist.v1';
+const LEAGUE_STORAGE_KEY = 'poe2.market.league.v1';
+
+function readActiveLeague(): string {
+  try {
+    const raw = window.localStorage.getItem(LEAGUE_STORAGE_KEY);
+    if (raw && raw.trim()) return raw.trim();
+  } catch {
+    // ignore storage errors
+  }
+  return FALLBACK_POE2_LEAGUES[0].id;
+}
+
+function writeActiveLeague(league: string): void {
+  try {
+    window.localStorage.setItem(LEAGUE_STORAGE_KEY, league);
+  } catch {
+    // ignore quota errors
+  }
+}
 
 function readWishlist(): WishlistItem[] {
   try {
@@ -39,6 +59,8 @@ function writeWishlist(items: WishlistItem[]): void {
 
 interface MarketStoreState {
   wishlist: WishlistItem[];
+  activeLeague: string;
+  setActiveLeague: (league: string) => void;
   addItem: (item: Omit<WishlistItem, 'id' | 'purchased' | 'addedAt'>) => void;
   removeItem: (id: string) => void;
   togglePurchased: (id: string) => void;
@@ -49,6 +71,14 @@ interface MarketStoreState {
 
 export const useMarketStore = create<MarketStoreState>((set, get) => ({
   wishlist: readWishlist(),
+  activeLeague: readActiveLeague(),
+
+  setActiveLeague: (league) => {
+    const trimmed = league.trim();
+    if (!trimmed) return;
+    writeActiveLeague(trimmed);
+    set({ activeLeague: trimmed });
+  },
 
   addItem: (entry) => {
     const current = get().wishlist;

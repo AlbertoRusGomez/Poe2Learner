@@ -26,6 +26,7 @@ import {
   type CurrencyIconKind,
 } from '@/core/crafting/currencyIcons';
 import { useBuildStore } from '@/store/useBuildStore';
+import { useMarketStore } from '@/store/useMarketStore';
 import type {
   AffixDefinition,
   BaseItemDefinition,
@@ -183,6 +184,7 @@ export function CraftingView() {
   const craftingHandoff = useBuildStore((state) => state.craftingHandoff);
   const clearCraftingHandoff = useBuildStore((state) => state.clearCraftingHandoff);
   const dbCounts = useBuildStore((state) => state.dbCounts);
+  const activeLeague = useMarketStore((state) => state.activeLeague);
 
   const [targetSlot, setTargetSlot] = useState<EquipmentSlot>(
     selectedSlotFromStore === 'ring2' ? 'ring1' : (selectedSlotFromStore ?? 'boots')
@@ -321,8 +323,9 @@ export function CraftingView() {
       chosenIlvl,
       budgetTier,
       build: currentBuild,
+      league: activeLeague,
     });
-  }, [activeBase, budgetTier, chosenIlvl, currentBuild, desiredIds, targetSlot]);
+  }, [activeBase, activeLeague, budgetTier, chosenIlvl, currentBuild, desiredIds, targetSlot]);
 
   // Live shopping list of exact currencies & omens used in the current route (updates with budget tier!)
   const requiredMaterials = useMemo(() => {

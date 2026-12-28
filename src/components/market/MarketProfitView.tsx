@@ -116,13 +116,14 @@ export function MarketProfitView() {
   const togglePurchased = useMarketStore((state) => state.togglePurchased);
   const removeItem = useMarketStore((state) => state.removeItem);
   const clearPurchased = useMarketStore((state) => state.clearPurchased);
+  const activeLeague = useMarketStore((state) => state.activeLeague);
+  const setActiveLeague = useMarketStore((state) => state.setActiveLeague);
 
   const isElectron = Boolean(window.poe2Api?.price?.checkMarketQuery);
 
   const [tab, setTab] = useState<MarketTab>('craft_profit');
   const [tier, setTier] = useState<MarketBudgetTier>('low');
   const [leagues, setLeagues] = useState<TradeLeagueOption[]>([...FALLBACK_POE2_LEAGUES]);
-  const [league, setLeague] = useState<string>(FALLBACK_POE2_LEAGUES[0].id);
   const [quotes, setQuotes] = useState<Record<string, MarketPriceQuote>>({});
   const [loadingIds, setLoadingIds] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -133,10 +134,11 @@ export function MarketProfitView() {
     void Promise.all([api.getLeagues(), api.getSettings()]).then(([lRes, sRes]) => {
       if (lRes.ok && lRes.data?.length) {
         setLeagues(lRes.data);
-        setLeague(sRes.data?.league || lRes.data[0].id);
+        const preferred = sRes.data?.league || lRes.data[0].id;
+        setActiveLeague(preferred);
       }
     });
-  }, []);
+  }, [setActiveLeague]);
 
   const checkLiveQuote = async (
     id: string,
@@ -152,10 +154,10 @@ export function MarketProfitView() {
     });
     try {
       const res = await api.checkMarketQuery({
-        league,
+        league: activeLeague,
         status: 'securable',
         query,
-        cacheKey: `${id}::${league}`,
+        cacheKey: `${id}::${activeLeague}`,
       });
       if (!res.ok || !res.data) {
         setErrors((prev) => ({
@@ -197,8 +199,8 @@ export function MarketProfitView() {
             <label className="flex items-center gap-1.5 text-xs text-zinc-400">
               <span>Liga:</span>
               <select
-                value={league}
-                onChange={(e) => setLeague(e.target.value)}
+                value={activeLeague}
+                onChange={(e) => setActiveLeague(e.target.value)}
                 className="rounded-lg border border-poe-border bg-poe-bg px-2.5 py-1.5 text-xs text-zinc-100 focus:border-poe-gold/60 focus:outline-none"
               >
                 {leagues.map((l) => (
@@ -285,7 +287,7 @@ export function MarketProfitView() {
                 ? Math.round((profitEx / item.estimatedCostEx) * 100)
                 : 0;
             const tradeUrl =
-              live?.tradeUrl ?? buildDirectTrade2Url(league, item.tradeQuery, 'securable');
+              live?.tradeUrl ?? buildDirectTrade2Url(activeLeague, item.tradeQuery, 'securable');
             const isLoading = Boolean(loadingIds[item.id]);
 
             return (
@@ -460,7 +462,7 @@ export function MarketProfitView() {
               live && live.medianExalted > 0 ? live.medianExalted : flip.typicalSellEx;
             const spread = Math.round(sellEx - buyEx);
             const tradeUrl =
-              live?.tradeUrl ?? buildDirectTrade2Url(league, flip.tradeQuery, 'securable');
+              live?.tradeUrl ?? buildDirectTrade2Url(activeLeague, flip.tradeQuery, 'securable');
             const isLoading = Boolean(loadingIds[flip.id]);
 
             return (

@@ -9,20 +9,19 @@
     "tags": ["wand", "caster", "one_hand_weapon"]
   },
   {
-    "id": "base-exquisite-blade",
-    "name": "Exquisite Blade",
-    "slot": "weapon1",
-    "itemClass": "Two Hand Sword",
-    "requiredLevel": 78,
-    "implicitText": "20% increased Elemental Damage",
-    "tags": ["sword", "two_hand_weapon", "attack"]
-  },
-  {
-    "id": "base-duelling-sword",
-    "name": "Duelling Sword",
+    "id": "base-imperial-sword",
+    "name": "Imperial Sword",
     "slot": "weapon1",
     "itemClass": "One Hand Sword",
     "requiredLevel": 75,
+    "tags": ["sword", "one_hand_weapon", "attack"]
+  },
+  {
+    "id": "base-commander-sword",
+    "name": "Commander Sword",
+    "slot": "weapon1",
+    "itemClass": "One Hand Sword",
+    "requiredLevel": 72,
     "tags": ["sword", "one_hand_weapon", "attack"]
   },
   {
@@ -35,7 +34,7 @@
   },
   {
     "id": "base-tower-shield",
-    "name": "Tasalian Tower Shield",
+    "name": "Tawhoan Tower Shield",
     "slot": "weapon2",
     "itemClass": "Shield",
     "requiredLevel": 74,
@@ -83,7 +82,7 @@
   },
   {
     "id": "base-falconer-jacket",
-    "name": "Falconer Jacket",
+    "name": "Falconer's Jacket",
     "slot": "body",
     "itemClass": "Body Armour",
     "requiredLevel": 75,
