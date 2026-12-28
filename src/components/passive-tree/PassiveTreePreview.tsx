@@ -162,10 +162,12 @@ interface PassiveTreePreviewProps {
   build: CharacterBuild;
   heightMode?: 'embedded' | 'fullscreen';
   onExpand?: () => void;
-  /** Nodes proposed to be added (highlighted in purple). */
+  /** Nodes proposed to be added now (highlighted in purple). */
   addedNodeIds?: number[];
   /** Nodes proposed to be removed/refunded (highlighted in orange). */
   removedNodeIds?: number[];
+  /** Future nodes to continue allocating while leveling up (highlighted in cyan, distinct from Set 1 red / Set 2 green). */
+  levelingNodeIds?: number[];
 }
 
 interface Camera {
@@ -357,6 +359,7 @@ export function PassiveTreePreview({
   onExpand,
   addedNodeIds,
   removedNodeIds,
+  levelingNodeIds,
 }: PassiveTreePreviewProps) {
   const isFullscreen = heightMode === 'fullscreen';
 
@@ -500,6 +503,7 @@ export function PassiveTreePreview({
 
   const addedDiffSet = useMemo(() => new Set<number>(addedNodeIds ?? []), [addedNodeIds]);
   const removedDiffSet = useMemo(() => new Set<number>(removedNodeIds ?? []), [removedNodeIds]);
+  const levelingDiffSet = useMemo(() => new Set<number>(levelingNodeIds ?? []), [levelingNodeIds]);
 
   const { mainSet, set1Set, set2Set, allAllocatedSet } = useMemo(() => {
     const main = new Set<number>(build.passiveTree.allocatedNodeIds);
@@ -1090,6 +1094,11 @@ export function PassiveTreePreview({
       a: PassiveTreeNode;
       b: PassiveTreeNode;
     }> = [];
+    const levelingDiffEdges: Array<{
+      edge: (typeof edges)[number];
+      a: PassiveTreeNode;
+      b: PassiveTreeNode;
+    }> = [];
     const removedDiffEdges: Array<{
       edge: (typeof edges)[number];
       a: PassiveTreeNode;
@@ -1119,6 +1128,10 @@ export function PassiveTreePreview({
         (addedDiffSet.has(a.id) || addedDiffSet.has(b.id)) &&
         (memA || addedDiffSet.has(a.id)) &&
         (memB || addedDiffSet.has(b.id));
+      const isLevelingEdge =
+        (levelingDiffSet.has(a.id) || levelingDiffSet.has(b.id)) &&
+        (memA || addedDiffSet.has(a.id) || levelingDiffSet.has(a.id)) &&
+        (memB || addedDiffSet.has(b.id) || levelingDiffSet.has(b.id));
       const isRemovedEdge =
         (removedDiffSet.has(a.id) || removedDiffSet.has(b.id)) &&
         (memA || removedDiffSet.has(a.id)) &&
@@ -1128,6 +1141,8 @@ export function PassiveTreePreview({
         removedDiffEdges.push({ edge, a, b });
       } else if (isAddedEdge) {
         addedDiffEdges.push({ edge, a, b });
+      } else if (isLevelingEdge) {
+        levelingDiffEdges.push({ edge, a, b });
       } else if (memA && memB) {
         const edgeSet: Exclude<NodeSetMembership, null> =
           memA === 'set1' || memB === 'set1'
@@ -1183,6 +1198,19 @@ export function PassiveTreePreview({
       ctx.strokeStyle = '#c084fc';
       ctx.lineWidth = Math.max(2.3 / zoom, 22);
       for (const item of addedDiffEdges) drawEdgePath(item.edge, item.a, item.b);
+      ctx.restore();
+    }
+
+    // Future leveling path in glowing dashed cyan (distinct from Set 1 red / Set 2 green)
+    if (levelingDiffEdges.length > 0) {
+      ctx.save();
+      ctx.setLineDash([Math.max(6 / zoom, 32), Math.max(4 / zoom, 20)]);
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.32)';
+      ctx.lineWidth = Math.max(4.5 / zoom, 36);
+      for (const item of levelingDiffEdges) drawEdgePath(item.edge, item.a, item.b);
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = Math.max(2.2 / zoom, 20);
+      for (const item of levelingDiffEdges) drawEdgePath(item.edge, item.a, item.b);
       ctx.restore();
     }
 
@@ -1275,12 +1303,13 @@ export function PassiveTreePreview({
     ) => {
       const membership = getNodeMembership(node.id);
       const isDiffAdded = addedDiffSet.has(node.id);
+      const isDiffLeveling = levelingDiffSet.has(node.id);
       const isDiffRemoved = removedDiffSet.has(node.id);
       const allocated = membership !== null;
       const setActive = isSetHighlighted(membership);
       const isHighlighted = node.id === hoveredId || node.id === selectedId;
       const isSearchHit = hasSearch && searchMatches.has(node.id);
-      const activeVisual = (allocated && setActive) || isDiffAdded;
+      const activeVisual = (allocated && setActive) || isDiffAdded || isDiffLeveling;
 
       const minR = NODE_MIN_SCREEN_PX[node.kind] / zoom;
       const baseWorldR = NODE_HIT_WORLD_RADIUS[node.kind] * scaleMultiplier;
@@ -1304,6 +1333,17 @@ export function PassiveTreePreview({
         ctx.lineWidth = Math.max(2.0 / zoom, 10 * scaleMultiplier);
         ctx.strokeStyle = '#c084fc';
         ctx.stroke();
+      } else if (isDiffLeveling) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(nx, ny, fallbackR + 7 / zoom, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(34, 211, 238, 0.28)';
+        ctx.fill();
+        ctx.setLineDash([Math.max(4 / zoom, 18), Math.max(3 / zoom, 14)]);
+        ctx.lineWidth = Math.max(2.0 / zoom, 10 * scaleMultiplier);
+        ctx.strokeStyle = '#22d3ee';
+        ctx.stroke();
+        ctx.restore();
       } else if (isDiffRemoved) {
         ctx.save();
         ctx.beginPath();
@@ -1546,6 +1586,7 @@ export function PassiveTreePreview({
     isSetHighlighted,
     jewelHighlightRings,
     medallionAscendancy,
+    levelingDiffSet,
     removedDiffSet,
     searchMatches,
     selectedNode,
@@ -1896,6 +1937,13 @@ export function PassiveTreePreview({
             </span>
           )}
 
+          {levelingDiffSet.size > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-md border border-cyan-400/55 bg-cyan-500/20 px-2 py-1 text-xs font-medium text-cyan-200">
+              <span className="h-2 w-2 rounded-full bg-cyan-400" />
+              ↗{levelingDiffSet.size} Subir nivel
+            </span>
+          )}
+
           {tree && (
             <span
               className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium ${
@@ -2191,6 +2239,10 @@ export function PassiveTreePreview({
                     <span className="rounded border border-purple-400/60 bg-purple-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-purple-200">
                       + Añadir
                     </span>
+                  ) : levelingDiffSet.has(hovered.node.id) ? (
+                    <span className="rounded border border-cyan-400/60 bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-200">
+                      ↗ Subir nivel
+                    </span>
                   ) : removedDiffSet.has(hovered.node.id) ? (
                     <span className="rounded border border-orange-400/60 bg-orange-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-orange-200">
                       − Quitar
@@ -2232,7 +2284,7 @@ export function PassiveTreePreview({
               <span className="h-2 w-2 rotate-45 bg-emerald-400" />
               Joya
             </span>
-            {(addedDiffSet.size > 0 || removedDiffSet.size > 0) && (
+            {(addedDiffSet.size > 0 || removedDiffSet.size > 0 || levelingDiffSet.size > 0) && (
               <>
                 <span className="inline-flex items-center gap-1.5 text-purple-300">
                   <span className="h-2 w-2 rounded-full bg-purple-400" />
@@ -2241,6 +2293,10 @@ export function PassiveTreePreview({
                 <span className="inline-flex items-center gap-1.5 text-orange-300">
                   <span className="h-2 w-2 rounded-full bg-orange-400" />
                   Quitar
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-cyan-300">
+                  <span className="h-2 w-2 rounded-full bg-cyan-400" />
+                  Subir nivel
                 </span>
               </>
             )}
@@ -2357,6 +2413,7 @@ interface PassiveTreeModalProps {
   onClose: () => void;
   addedNodeIds?: number[];
   removedNodeIds?: number[];
+  levelingNodeIds?: number[];
 }
 
 export function PassiveTreeModal({
@@ -2365,6 +2422,7 @@ export function PassiveTreeModal({
   onClose,
   addedNodeIds,
   removedNodeIds,
+  levelingNodeIds,
 }: PassiveTreeModalProps) {
   useEffect(() => {
     if (!isOpen) return;
@@ -2418,6 +2476,7 @@ export function PassiveTreeModal({
             heightMode="fullscreen"
             addedNodeIds={addedNodeIds}
             removedNodeIds={removedNodeIds}
+            levelingNodeIds={levelingNodeIds}
           />
         </div>
       </div>

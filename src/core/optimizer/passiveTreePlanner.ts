@@ -13,6 +13,8 @@ const MAX_CHARACTER_LEVEL = 100;
 export interface PassiveTreePlanResult {
   addedNodes: AppliedNodeChange[];
   removedNodes: AppliedNodeChange[];
+  /** Follow-up nodes to allocate progressively while leveling (rendered in cyan). */
+  levelingNodes: AppliedNodeChange[];
   mode: 'leveling' | 'respec' | 'hybrid';
   source: 'ai' | 'planner';
   currentLevel: number;
@@ -585,36 +587,56 @@ export function buildPassiveTreeUpgradePlan(params: {
   const removedNodes = aiRemovedNodes.filter((n) => !disconnectedIds.has(n.id));
   const skippedDisconnectedCount = aiRemovedNodes.length - removedNodes.length;
   let finalRemovedNodes = removedNodes;
+  let levelingNodes: AppliedNodeChange[] = [];
 
-  if (addedNodes.length === 0 && treeData && treeData.nodeMap.size > 0) {
+  if (planMode === 'leveling') {
+    let targetLevelNodes = addedNodes;
+    if (targetLevelNodes.length === 0 && treeData && treeData.nodeMap.size > 0) {
+      source = 'planner';
+      const maxLevelNodes =
+        pointsAvailableByLevel > 0 ? Math.min(10, Math.max(6, pointsAvailableByLevel)) : 6;
+      targetLevelNodes = findBestConnectedPaths(
+        build,
+        treeData,
+        allAllocated,
+        preferences,
+        goalText,
+        maxLevelNodes
+      ).map(toNodeChange);
+    }
+
+    if (finalRemovedNodes.length === 0 && pointsAvailableByLevel > 0) {
+      const immediateCount = Math.min(targetLevelNodes.length, pointsAvailableByLevel);
+      levelingNodes = targetLevelNodes.slice(0, immediateCount);
+      addedNodes = [];
+    } else {
+      addedNodes = targetLevelNodes;
+    }
+  } else if (addedNodes.length === 0 && treeData && treeData.nodeMap.size > 0) {
     source = 'planner';
-    const maxNewNodes =
-      planMode === 'leveling' && pointsAvailableByLevel > 0
-        ? Math.min(8, Math.max(4, pointsAvailableByLevel))
-        : 6;
     const foundPath = findBestConnectedPaths(
       build,
       treeData,
       allAllocated,
       preferences,
       goalText,
-      maxNewNodes
+      6
     );
     addedNodes = foundPath.map(toNodeChange);
   }
 
-  if (addedNodes.length === 0 && removedNodes.length === 0) {
+  if (addedNodes.length === 0 && finalRemovedNodes.length === 0 && levelingNodes.length === 0) {
     return null;
   }
 
-  const netNeeded = Math.max(0, addedNodes.length - removedNodes.length);
+  const netNeeded = Math.max(0, addedNodes.length - finalRemovedNodes.length);
   let pointsFromLeveling = 0;
   let refundsRequired = 0;
 
   if (planMode === 'respec') {
     refundsRequired = netNeeded;
   } else {
-    pointsFromLeveling = Math.min(netNeeded, pointsAvailableByLevel);
+    pointsFromLeveling = Math.min(netNeeded + levelingNodes.length, pointsAvailableByLevel);
     refundsRequired = Math.max(0, netNeeded - pointsFromLeveling);
   }
 
@@ -633,13 +655,44 @@ export function buildPassiveTreeUpgradePlan(params: {
     finalRemovedNodes = [...finalRemovedNodes, ...safeLeaves.map(toNodeChange)];
   }
 
+  // Compute follow-up cyan leveling nodes from the projected tree so the user always
+  // sees where to continue allocating after applying immediate changes!
+  if (
+    treeData &&
+    treeData.nodeMap.size > 0 &&
+    levelingNodes.length === 0 &&
+    levelsTo100 > 0
+  ) {
+    const projectedAllocated = new Set<number>(allAllocated);
+    for (const r of finalRemovedNodes) projectedAllocated.delete(r.id);
+    for (const a of addedNodes) projectedAllocated.add(a.id);
+
+    const maxFollowUp = Math.min(8, Math.max(4, levelsTo100));
+    const followUpPath = findBestConnectedPaths(
+      build,
+      treeData,
+      projectedAllocated,
+      preferences,
+      goalText,
+      maxFollowUp
+    );
+    const takenIds = new Set<number>([
+      ...addedNodes.map((n) => n.id),
+      ...finalRemovedNodes.map((n) => n.id),
+    ]);
+    levelingNodes = followUpPath
+      .filter((n) => !takenIds.has(n.id))
+      .map(toNodeChange);
+  }
+
   const actualRefundCount = finalRemovedNodes.length;
-  const targetLevel = Math.min(MAX_CHARACTER_LEVEL, build.level + pointsFromLeveling);
+  const totalUpcoming = pointsFromLeveling > 0 ? pointsFromLeveling : levelingNodes.length;
+  const targetLevel = Math.min(MAX_CHARACTER_LEVEL, build.level + totalUpcoming);
 
   const effectiveMode: PassiveTreePlanResult['mode'] =
     planMode === 'respec'
       ? 'respec'
-      : actualRefundCount > 0 && pointsFromLeveling > 0
+      : actualRefundCount > 0 && (pointsFromLeveling > 0 || levelingNodes.length > 0)
         ? 'hybrid'
         : actualRefundCount > 0
           ? 'respec'
@@ -650,17 +703,24 @@ export function buildPassiveTreeUpgradePlan(params: {
       ? ` (Se conservaron ${skippedDisconnectedCount} nodo(s) desconectado(s) porque dependen de una joya equipada.)`
       : '';
 
+  const followUpNote =
+    levelingNodes.length > 0 && effectiveMode !== 'leveling'
+      ? ` Después, al subir de nivel (Lvl ${build.level}→${targetLevel}), continúa por los ${levelingNodes.length} nodo(s) cian.`
+      : '';
+
   const summary =
     (effectiveMode === 'leveling'
-      ? `Añade +${addedNodes.length} nodo(s) morado(s) usando puntos de subida de nivel (Lvl ${build.level} → ${targetLevel}), sin quitar nodos actuales.`
+      ? `Ruta de subida de nivel (Lvl ${build.level} → ${targetLevel}): ve asignando los ${levelingNodes.length} nodo(s) cian en orden sin quitar nodos actuales.`
       : effectiveMode === 'hybrid'
-        ? `Añade +${addedNodes.length} nodo(s) morado(s): ${pointsFromLeveling} por subir de nivel (hasta Lvl ${targetLevel}) y ${actualRefundCount} quitando los nodo(s) naranja marcados.`
-        : `Plan inmediato a nivel ${build.level}: quita ${actualRefundCount} nodo(s) naranja para liberar puntos y añade los +${addedNodes.length} nodo(s) morado(s).`) +
+        ? `Quita ${actualRefundCount} nodo(s) naranja y añade ${addedNodes.length} morado(s).`
+        : `Plan inmediato a nivel ${build.level}: quita ${actualRefundCount} nodo(s) naranja y añade los +${addedNodes.length} nodo(s) morado(s).`) +
+    followUpNote +
     disconnectedNote;
 
   return {
     addedNodes,
     removedNodes: finalRemovedNodes,
+    levelingNodes,
     mode: effectiveMode,
     source,
     currentLevel: build.level,

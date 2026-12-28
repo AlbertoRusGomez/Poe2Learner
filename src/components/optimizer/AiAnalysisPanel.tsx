@@ -987,6 +987,7 @@ export function AiAnalysisPanel({
 
   const effectiveAddedNodes = treePlan?.addedNodes ?? patch.addedNodes;
   const effectiveRemovedNodes = treePlan?.removedNodes ?? patch.removedNodes;
+  const effectiveLevelingNodes = treePlan?.levelingNodes ?? [];
 
   // Baseline per-skill DPS map (consistent with Character Overview)
   const skillDpsMap = useMemo(() => estimateSkillDpsMap(build), [build]);
@@ -2099,7 +2100,11 @@ export function AiAnalysisPanel({
                                 : 'text-zinc-400 hover:text-zinc-200'
                             }`}
                           >
-                            Después (+{effectiveAddedNodes.length} / −{effectiveRemovedNodes.length})
+                            Después (+{effectiveAddedNodes.length} / −{effectiveRemovedNodes.length}
+                            {effectiveLevelingNodes.length > 0
+                              ? ` / ↗${effectiveLevelingNodes.length}`
+                              : ''}
+                            )
                           </button>
                         </div>
                         <button
@@ -2115,6 +2120,7 @@ export function AiAnalysisPanel({
 
                     {(effectiveAddedNodes.length > 0 ||
                       effectiveRemovedNodes.length > 0 ||
+                      effectiveLevelingNodes.length > 0 ||
                       patch.attributeChanges.length > 0 ||
                       treePlan?.summary) && (
                       <div className="mb-3 space-y-2 rounded-lg border border-poe-border bg-poe-bg p-3 text-[11px]">
@@ -2149,6 +2155,18 @@ export function AiAnalysisPanel({
                               {n.name}
                             </span>
                           ))}
+                          {effectiveLevelingNodes.map((n, idx) => (
+                            <span
+                              key={`lvl-n-${n.id}`}
+                              title={`Paso ${idx + 1} al subir de nivel\n${n.stats.join('\n')}`}
+                              className="inline-flex items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/15 px-2 py-0.5 text-cyan-200"
+                            >
+                              <span className="font-mono text-[9px] text-cyan-300">
+                                {idx + 1}.
+                              </span>
+                              {n.name}
+                            </span>
+                          ))}
                           {patch.attributeChanges.map((a) => (
                             <span
                               key={`attr-${a.nodeId}`}
@@ -2170,6 +2188,11 @@ export function AiAnalysisPanel({
                       }
                       removedNodeIds={
                         treeViewMode === 'after' ? effectiveRemovedNodes.map((n) => n.id) : undefined
+                      }
+                      levelingNodeIds={
+                        treeViewMode === 'after'
+                          ? effectiveLevelingNodes.map((n) => n.id)
+                          : undefined
                       }
                     />
                   </div>
@@ -2417,6 +2440,9 @@ export function AiAnalysisPanel({
             }
             removedNodeIds={
               treeViewMode === 'after' ? effectiveRemovedNodes.map((n) => n.id) : undefined
+            }
+            levelingNodeIds={
+              treeViewMode === 'after' ? effectiveLevelingNodes.map((n) => n.id) : undefined
             }
           />
         </div>
