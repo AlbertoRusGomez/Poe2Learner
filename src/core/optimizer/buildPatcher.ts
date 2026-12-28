@@ -558,7 +558,7 @@ export function buildEnrichedProposedItemDiff(params: {
 
   const before = baseDiff?.before ?? currentItem;
   const sourceAfter = baseDiff?.after ?? currentItem;
-  if (!sourceAfter || sourceAfter.rarity === 'unique') {
+  if (!sourceAfter) {
     return baseDiff;
   }
 
@@ -570,23 +570,27 @@ export function buildEnrichedProposedItemDiff(params: {
   const removedRunes = [...(baseDiff?.removedRunes ?? [])];
   const addedRunes = [...(baseDiff?.addedRunes ?? [])];
 
-  // If the recommendation text mentions a higher iLvl, reflect it on the new item.
-  const ilvlMatch = recommendationText.match(/\bilvl\s*(\d{2})\b|\b(\d{2})\s*ilvl\b/i);
-  if (ilvlMatch) {
-    const parsedIlvl = Number(ilvlMatch[1] ?? ilvlMatch[2]);
-    if (Number.isFinite(parsedIlvl) && parsedIlvl > after.ilvl && parsedIlvl <= 100) {
-      after.ilvl = parsedIlvl;
+  const isUnique = after.rarity === 'unique';
+
+  // If the recommendation text mentions a higher iLvl (non-unique), reflect it on the new item.
+  if (!isUnique) {
+    const ilvlMatch = recommendationText.match(/\bilvl\s*(\d{2})\b|\b(\d{2})\s*ilvl\b/i);
+    if (ilvlMatch) {
+      const parsedIlvl = Number(ilvlMatch[1] ?? ilvlMatch[2]);
+      if (Number.isFinite(parsedIlvl) && parsedIlvl > after.ilvl && parsedIlvl <= 100) {
+        after.ilvl = parsedIlvl;
+      }
     }
   }
 
-  // Only infer mod changes if the structured diff didn't already supply concrete adds/removes
+  // Only infer mod changes on non-uniques if the structured diff didn't already supply concrete adds/removes
   const hasExplicitModDiff =
     addedPrefixes.length > 0 ||
     removedPrefixes.length > 0 ||
     addedSuffixes.length > 0 ||
     removedSuffixes.length > 0;
 
-  if (!hasExplicitModDiff && recommendationText.trim().length > 0) {
+  if (!isUnique && !hasExplicitModDiff && recommendationText.trim().length > 0) {
     for (const rule of TEXT_UPGRADE_RULES) {
       // Only check Movement Speed on boots
       if (rule.statKey === 'movement_speed_pct' && slot !== 'boots') continue;
@@ -679,6 +683,82 @@ export function buildEnrichedProposedItemDiff(params: {
       };
       upgradeWeak(after.prefixes, removedPrefixes, addedPrefixes);
       upgradeWeak(after.suffixes, removedSuffixes, addedSuffixes);
+    }
+  }
+
+  // Infer socket additions (Artificer's Orb) & rune / Soul Core changes from recommendation text
+  // for BOTH rare and unique items when not already supplied by structured diff.
+  if (recommendationText.trim().length > 0) {
+    const mentionsAddSocket =
+      /artificer'?s\s+orb|añad(?:e|ir)\s+(?:un\s+)?(?:hueco|socket|engarce)|abr(?:e|ir)\s+(?:un\s+)?(?:hueco|socket|engarce)|add\s+(?:a\s+)?socket/i.test(
+        recommendationText
+      );
+    const currentSockets = after.maxRuneSockets ?? after.runes?.length ?? 0;
+    if (mentionsAddSocket && currentSockets < 3) {
+      after.maxRuneSockets = Math.min(3, currentSockets + 1);
+    }
+
+    if (addedRunes.length === 0 && removedRunes.length === 0) {
+      const runeMatches: string[] = [];
+      const runePatterns: RegExp[] = [
+        /\b((?:greater\s+|lesser\s+)?(?:iron|body|mind|rebirth|inspiration|stone|vision|adept|resolve|desert|glacial|storm|robust|ward|charging)\s+rune)\b/gi,
+        /\b(saqawal'?s\s+rune\s+of\s+the\s+sky|the\s+greatwolf'?s\s+rune\s+of\s+(?:claws|willpower))\b/gi,
+        /\b(soul\s+core\s+of\s+[a-z]+)\b/gi,
+      ];
+      for (const pat of runePatterns) {
+        for (const m of recommendationText.matchAll(pat)) {
+          const raw = m[1].trim().replace(/\s+/g, ' ');
+          if (
+            raw &&
+            !runeMatches.some((e) => e.toLowerCase() === raw.toLowerCase())
+          ) {
+            runeMatches.push(raw);
+          }
+        }
+      }
+
+      if (runeMatches.length > 0) {
+        const existingRunes = [...(after.runes ?? [])];
+        const wantsReplace =
+          /reemplaz|sustituy|cambi|quit|retir|replace|swap|remove/i.test(
+            recommendationText
+          );
+
+        for (const candidate of runeMatches) {
+          const candLower = candidate.toLowerCase();
+          const alreadyIdx = existingRunes.findIndex(
+            (r) => r.name.toLowerCase() === candLower
+          );
+          if (alreadyIdx !== -1) {
+            // If user already has this rune and text asks to remove/replace it, mark removed
+            if (
+              new RegExp(
+                `(?:quit|retir|reemplaz|sustituy|remove|replace)[^.;,\\n]{0,35}${escapeRegExp(candidate)}`,
+                'i'
+              ).test(recommendationText)
+            ) {
+              removedRunes.push(existingRunes[alreadyIdx].name);
+              existingRunes.splice(alreadyIdx, 1);
+            }
+            continue;
+          }
+
+          const maxSockets = after.maxRuneSockets ?? Math.max(existingRunes.length + 1, 1);
+          if (wantsReplace && existingRunes.length >= maxSockets && existingRunes.length > 0) {
+            const removed = existingRunes.shift()!;
+            if (!removedRunes.includes(removed.name)) {
+              removedRunes.push(removed.name);
+            }
+          }
+          existingRunes.push({ name: candidate });
+          addedRunes.push(candidate);
+        }
+
+        after.runes = existingRunes;
+        if (after.maxRuneSockets !== undefined && existingRunes.length > after.maxRuneSockets) {
+          after.maxRuneSockets = existingRunes.length;
+        }
+      }
     }
   }
 

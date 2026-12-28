@@ -487,20 +487,80 @@ function InlineEquipmentPreview({
         </div>
       </div>
 
-      {/* Runes added */}
-      {addedRunes.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-          {addedRunes.map((r, i) => (
-            <span
-              key={`ar-${i}`}
-              className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-emerald-300"
-            >
-              <Plus className="h-3 w-3" />
-              Runa: {r}
-            </span>
-          ))}
-        </div>
-      )}
+      {/* Runes / Soul Cores & sockets section (always shown when item has runes, rune changes, or new socket) */}
+      {(() => {
+        const beforeSockets = before?.maxRuneSockets ?? before?.runes?.length ?? 0;
+        const afterSockets = after.maxRuneSockets ?? after.runes?.length ?? 0;
+        const socketAdded = afterSockets > beforeSockets;
+        const hasAnyRuneInfo =
+          (after.runes?.length ?? 0) > 0 ||
+          addedRunes.length > 0 ||
+          removedRunes.length > 0 ||
+          socketAdded;
+
+        if (!hasAnyRuneInfo) return null;
+
+        return (
+          <div className="mt-2.5 rounded-lg border border-poe-border/70 bg-poe-bg/70 p-2.5 text-[11px]">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                Runas / Soul Cores ({after.runes?.length ?? 0}
+                {afterSockets > 0 ? `/${afterSockets}` : ''} huecos)
+              </span>
+              {socketAdded && (
+                <span className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-px text-[10px] font-semibold text-sky-200">
+                  <Plus className="h-3 w-3" />
+                  +{afterSockets - beforeSockets} Hueco (Artificer&apos;s Orb)
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(after.runes ?? []).map((r, i) => {
+                const isNew = addedRunes.some(
+                  (ar) => ar.trim().toLowerCase() === r.name.trim().toLowerCase()
+                );
+                return (
+                  <span
+                    key={`cur-r-${i}`}
+                    className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 ${
+                      isNew
+                        ? 'border-emerald-500/40 bg-emerald-500/15 font-medium text-emerald-300'
+                        : 'border-poe-border bg-poe-panel text-zinc-200'
+                    }`}
+                  >
+                    {isNew && <Plus className="h-3 w-3 shrink-0" />}
+                    <span>{r.name}</span>
+                    {isNew && (
+                      <span className="rounded bg-emerald-500/20 px-1 py-px text-[9px] font-semibold uppercase text-emerald-200">
+                        Nueva
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
+              {addedRunes
+                .filter(
+                  (ar) =>
+                    !(after.runes ?? []).some(
+                      (r) => r.name.trim().toLowerCase() === ar.trim().toLowerCase()
+                    )
+                )
+                .map((ar, i) => (
+                  <span
+                    key={`extra-ar-${i}`}
+                    className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-300"
+                  >
+                    <Plus className="h-3 w-3 shrink-0" />
+                    <span>{ar}</span>
+                    <span className="rounded bg-emerald-500/20 px-1 py-px text-[9px] font-semibold uppercase text-emerald-200">
+                      Nueva
+                    </span>
+                  </span>
+                ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Compact record of replaced/removed old mods */}
       {hasRemoved && (
