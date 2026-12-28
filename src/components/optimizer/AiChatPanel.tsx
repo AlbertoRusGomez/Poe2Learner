@@ -317,6 +317,11 @@ export function AiChatPanel({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<number | null>(null);
+  const liveTranscribeTimerRef = useRef<number | null>(null);
+  const liveInFlightRef = useRef(false);
+  const liveReqIdRef = useRef(0);
+  const isStoppingVoiceRef = useRef(false);
+  const [livePreviewText, setLivePreviewText] = useState('');
   const speechRecRef = useRef<{
     stop: () => void;
     abort: () => void;
@@ -328,11 +333,16 @@ export function AiChatPanel({
       window.clearInterval(recordTimerRef.current);
       recordTimerRef.current = null;
     }
+    if (liveTranscribeTimerRef.current !== null) {
+      window.clearInterval(liveTranscribeTimerRef.current);
+      liveTranscribeTimerRef.current = null;
+    }
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((t) => t.stop());
       mediaStreamRef.current = null;
     }
     mediaRecorderRef.current = null;
+    liveInFlightRef.current = false;
     setRecordSeconds(0);
   };
 
@@ -354,16 +364,8 @@ export function AiChatPanel({
     };
   }, []);
 
-  const appendTranscript = (text: string) => {
-    const cleaned = text.trim();
-    if (!cleaned) return;
-    setInput((prev) => {
-      const base = prev.trimEnd();
-      return base ? `${base} ${cleaned}` : cleaned;
-    });
-  };
-
   const stopVoiceInput = () => {
+    isStoppingVoiceRef.current = true;
     if (speechRecRef.current) {
       try {
         speechRecRef.current.stop();
@@ -372,6 +374,7 @@ export function AiChatPanel({
       }
       speechRecRef.current = null;
       setIsRecording(false);
+      setLivePreviewText('');
       return;
     }
 
@@ -381,6 +384,7 @@ export function AiChatPanel({
     } else {
       stopMediaResources();
       setIsRecording(false);
+      setLivePreviewText('');
     }
   };
 
@@ -435,6 +439,8 @@ export function AiChatPanel({
         rec.continuous = true;
         speechBaseInputRef.current = input.trimEnd();
         speechRecRef.current = rec;
+        isStoppingVoiceRef.current = false;
+        setLivePreviewText('');
         setIsRecording(true);
 
         rec.onresult = (event) => {
@@ -444,6 +450,7 @@ export function AiChatPanel({
           }
           const cleanSpoken = spoken.trim();
           const base = speechBaseInputRef.current;
+          setLivePreviewText(cleanSpoken);
           setInput(base ? `${base} ${cleanSpoken}` : cleanSpoken);
         };
         rec.onerror = (ev) => {
@@ -458,6 +465,7 @@ export function AiChatPanel({
         rec.onend = () => {
           speechRecRef.current = null;
           setIsRecording(false);
+          setLivePreviewText('');
         };
         rec.start();
         return;
@@ -489,6 +497,10 @@ export function AiChatPanel({
         : new MediaRecorder(stream);
 
       mediaRecorderRef.current = recorder;
+      speechBaseInputRef.current = input.trimEnd();
+      isStoppingVoiceRef.current = false;
+      liveInFlightRef.current = false;
+      setLivePreviewText('');
       setRecordSeconds(0);
       setIsRecording(true);
 
@@ -502,6 +514,43 @@ export function AiChatPanel({
         });
       }, 1000);
 
+      // Periodically send the accumulated WebM stream (from chunk 0 so the header stays valid)
+      // to Groq Whisper so the user sees live text appear before stopping or sending.
+      liveTranscribeTimerRef.current = window.setInterval(() => {
+        if (
+          isStoppingVoiceRef.current ||
+          liveInFlightRef.current ||
+          audioChunksRef.current.length === 0
+        ) {
+          return;
+        }
+        const mimeType = recorder.mimeType || 'audio/webm';
+        const snapshotBlob = new Blob(audioChunksRef.current, { type: mimeType });
+        if (snapshotBlob.size < 1600) return;
+
+        const reqId = liveReqIdRef.current + 1;
+        liveReqIdRef.current = reqId;
+        liveInFlightRef.current = true;
+
+        void transcribeAudioForChat(snapshotBlob, 'es')
+          .then((res) => {
+            if (isStoppingVoiceRef.current || reqId !== liveReqIdRef.current) return;
+            const cleaned = res.text.trim();
+            if (!cleaned) return;
+            setLivePreviewText(cleaned);
+            const base = speechBaseInputRef.current;
+            setInput(base ? `${base} ${cleaned}` : cleaned);
+          })
+          .catch(() => {
+            // Silently ignore transient partial-chunk errors while still recording
+          })
+          .finally(() => {
+            if (reqId === liveReqIdRef.current) {
+              liveInFlightRef.current = false;
+            }
+          });
+      }, 2500);
+
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) {
           audioChunksRef.current.push(ev.data);
@@ -509,11 +558,16 @@ export function AiChatPanel({
       };
 
       recorder.onstop = () => {
+        isStoppingVoiceRef.current = true;
+        const finalReqId = liveReqIdRef.current + 1;
+        liveReqIdRef.current = finalReqId;
+
         const mimeType = recorder.mimeType || 'audio/webm';
         const blob = new Blob(audioChunksRef.current, { type: mimeType });
         audioChunksRef.current = [];
         stopMediaResources();
         setIsRecording(false);
+        setLivePreviewText('');
 
         if (blob.size < 400) {
           return;
@@ -522,7 +576,11 @@ export function AiChatPanel({
         setIsTranscribing(true);
         void transcribeAudioForChat(blob, 'es')
           .then((res) => {
-            appendTranscript(res.text);
+            if (finalReqId !== liveReqIdRef.current) return;
+            const cleaned = res.text.trim();
+            if (!cleaned) return;
+            const base = speechBaseInputRef.current;
+            setInput(base ? `${base} ${cleaned}` : cleaned);
           })
           .catch((err) => {
             setError(
@@ -534,7 +592,7 @@ export function AiChatPanel({
           });
       };
 
-      recorder.start();
+      recorder.start(1000);
     } catch (err) {
       stopMediaResources();
       setIsRecording(false);
@@ -773,6 +831,20 @@ export function AiChatPanel({
           })
         )}
 
+        {isRecording && (
+          <div className="flex justify-end">
+            <div className="max-w-[92%] rounded-lg border border-dashed border-red-400/50 bg-red-950/20 px-3.5 py-2 text-xs leading-relaxed text-zinc-200">
+              <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-red-300">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" />
+                Escuchando en vivo ({formatDuration(recordSeconds)})
+              </div>
+              <div className="whitespace-pre-wrap text-zinc-200">
+                {livePreviewText || 'Habla ahora… el texto aparecerá aquí antes de enviar.'}
+              </div>
+            </div>
+          </div>
+        )}
+
         {sending && (
           <div className="flex items-center gap-2 text-xs text-sky-300">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -797,9 +869,9 @@ export function AiChatPanel({
             rows={2}
             placeholder={
               isRecording
-                ? 'Escuchando... pulsa el botón rojo para detener y transcribir.'
+                ? 'Escuchando en vivo... el texto aparece arriba y aquí para que lo revises antes de enviar.'
                 : isTranscribing
-                  ? 'Transcribiendo tu voz...'
+                  ? 'Refinando transcripción final...'
                   : 'Ej: Quiero priorizar daño en área para mapas Tier 15 y no morir por daño de Caos...'
             }
             className={`w-full rounded-lg border bg-poe-bg px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none ${
