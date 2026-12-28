@@ -709,6 +709,21 @@ export function AiChatPanel({
     }
   };
 
+  const canClearChat =
+    messages.length > 0 || Boolean(input.trim()) || Boolean(error) || isRecording;
+
+  const handleClearChat = () => {
+    if (isRecording) {
+      stopVoiceInput();
+    }
+    setMessages([]);
+    setAppliedSummary({});
+    setInput('');
+    setLivePreviewText('');
+    setError(null);
+    saveChatState(storageKey, { messages: [], appliedSummary: {} });
+  };
+
   return (
     <div className="flex h-[calc(100vh-13rem)] min-h-[460px] flex-col rounded-xl border border-poe-border bg-poe-panel p-4 sm:p-5">
       <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2">
@@ -723,22 +738,16 @@ export function AiChatPanel({
           <span className="rounded border border-poe-border bg-poe-bg px-2 py-0.5 font-mono text-[10px] text-zinc-400">
             {provider === 'gemini' ? 'Google AI Studio' : 'Groq'} · {model}
           </span>
-          {messages.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                setMessages([]);
-                setAppliedSummary({});
-                setError(null);
-                saveChatState(storageKey, { messages: [], appliedSummary: {} });
-              }}
-              title="Borrar el historial guardado de esta build y set"
-              className="inline-flex items-center gap-1 rounded border border-poe-border bg-poe-bg px-2 py-0.5 text-[10px] text-zinc-400 hover:border-zinc-500 hover:text-zinc-200"
-            >
-              <Trash2 className="h-3 w-3" />
-              Limpiar
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={!canClearChat || sending}
+            onClick={handleClearChat}
+            title="Limpiar la conversación, el borrador y el historial guardado de esta build y set"
+            className="inline-flex items-center gap-1.5 rounded-md border border-red-500/35 bg-red-500/10 px-2.5 py-1 text-[11px] font-medium text-red-200 transition hover:border-red-400/70 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Limpiar chat
+          </button>
         </div>
       </div>
 
