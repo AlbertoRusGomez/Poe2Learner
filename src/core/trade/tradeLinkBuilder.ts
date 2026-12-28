@@ -1,4 +1,5 @@
 import type { EquipmentSlot, EquippedItem } from '@/types';
+import { FALLBACK_POE2_LEAGUES } from '@/types/priceOverlay';
 import type { AppliedEquipmentDiff } from '@/core/optimizer/buildPatcher';
 
 export interface TradeFilterEntry {
@@ -172,7 +173,7 @@ export function buildPoE2TradeUrl(params: {
     item,
     diff,
     recommendationText = '',
-    league = 'Standard',
+    league = FALLBACK_POE2_LEAGUES[0].id,
     status = 'securable',
   } = params;
   const filterLabels: string[] = [];
@@ -192,23 +193,32 @@ export function buildPoE2TradeUrl(params: {
   };
 
   if (item.rarity === 'unique') {
-    query.name = item.name;
-    filterLabels.push(item.name, 'Unique');
+    const cleanName = item.name.replace(/\s*\([^)]*\)\s*/g, '').trim();
+    query.name = cleanName;
+    filterLabels.push(cleanName, 'Unique');
   } else {
     filterLabels.push(SLOT_TRADE_LABEL[slot], 'Rare');
 
-    // Only include base `type` for well-known real base types like Amethyst Ring
-    if (
-      /amethyst ring|sapphire ring|ruby ring|topaz ring|gold amulet|heavy belt/i.test(
-        item.baseType
-      ) ||
-      /amethyst ring/i.test(recommendationText)
-    ) {
-      const explicitType = /amethyst ring/i.test(recommendationText)
-        ? 'Amethyst Ring'
-        : item.baseType;
-      query.type = explicitType;
-      filterLabels.push(explicitType);
+    // Only include base `type` when it matches the slot's actual category.
+    // Never leak "Amethyst Ring" from recommendationText onto boots/body/helm/gloves!
+    const isRingSlot = slot === 'ring1' || slot === 'ring2';
+    const isAmuletSlot = slot === 'amulet';
+    const isBeltSlot = slot === 'belt';
+
+    if (isRingSlot) {
+      if (/amethyst ring/i.test(recommendationText) || /amethyst ring/i.test(item.baseType)) {
+        query.type = 'Amethyst Ring';
+        filterLabels.push('Amethyst Ring');
+      } else if (/sapphire ring|ruby ring|topaz ring|prismatic ring|breach ring/i.test(item.baseType)) {
+        query.type = item.baseType;
+        filterLabels.push(item.baseType);
+      }
+    } else if (isAmuletSlot && /gold amulet|azure amulet|lapis amulet/i.test(item.baseType)) {
+      query.type = item.baseType;
+      filterLabels.push(item.baseType);
+    } else if (isBeltSlot && /heavy belt|fine belt|mail belt/i.test(item.baseType)) {
+      query.type = item.baseType;
+      filterLabels.push(item.baseType);
     }
 
     const minIlvl = Math.max(1, item.ilvl);
