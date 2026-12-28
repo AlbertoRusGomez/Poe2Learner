@@ -8,6 +8,7 @@ import type {
   IlvlAnalysis,
 } from '../../types/crafting';
 import type { BaseItemDefinition } from '../../types/item';
+import { FALLBACK_POE2_LEAGUES } from '../../types/priceOverlay';
 
 const STAT_KEY_LABELS: Record<string, string> = {
   flat_life: 'Maximum Life',
@@ -360,7 +361,8 @@ function roundPct(value: number): number {
 function buildNormalBaseTradeUrl(
   slot: EquipmentSlot,
   baseName: string,
-  minIlvl: number
+  minIlvl: number,
+  league = FALLBACK_POE2_LEAGUES[0].id
 ): string {
   const payload = {
     query: {
@@ -382,9 +384,9 @@ function buildNormalBaseTradeUrl(
     },
     sort: { price: 'asc' },
   };
-  return `https://www.pathofexile.com/trade2/search/poe2/Standard?q=${encodeURIComponent(
-    JSON.stringify(payload)
-  )}`;
+  return `https://www.pathofexile.com/trade2/search/poe2/${encodeURIComponent(
+    league
+  )}?q=${encodeURIComponent(JSON.stringify(payload))}`;
 }
 
 /**
@@ -467,6 +469,7 @@ export function generateCraftingPlan(params: {
   chosenIlvl?: number;
   budgetTier?: CraftingBudgetTier;
   build?: CharacterBuild | null;
+  league?: string;
 }): CraftingPlan {
   const {
     targetSlot,
@@ -475,6 +478,7 @@ export function generateCraftingPlan(params: {
     desiredAffixIds,
     budgetTier = 'balanced',
     build = null,
+    league = FALLBACK_POE2_LEAGUES[0].id,
   } = params;
 
   const slotAffixes = getApplicableAffixesForSlot(allAffixes, targetSlot);
@@ -542,9 +546,8 @@ export function generateCraftingPlan(params: {
     blockedDilutionWeight,
     explanation:
       chosenIlvl < minRequiredForTargets
-        ? `iLvl ${chosenIlvl} bloquea ${
-            desiredDefs.filter((d) => d.minIlvl > chosenIlvl).length
-          } afijo(s) deseado(s). Sube al menos a iLvl ${minRequiredForTargets}.`
+        ? `iLvl ${chosenIlvl} bloquea ${desiredDefs.filter((d) => d.minIlvl > chosenIlvl).length
+        } afijo(s) deseado(s). Sube al menos a iLvl ${minRequiredForTargets}.`
         : blockedAtOptimal.length > 0
           ? `Con iLvl ${chosenIlvl} bloqueas ${blockedAtOptimal.length} afijo(s) innecesario(s) (−${blockedDilutionWeight} weight de dilución).`
           : `iLvl ${chosenIlvl} desbloquea todo el pool de afijos para ${baseItem.name}.`,
@@ -655,10 +658,10 @@ export function generateCraftingPlan(params: {
   );
   const useDirectionalExalt = Boolean(
     !useCatalysingExalt &&
-      !useHomogenisingExalt &&
-      finishMod &&
-      !finishModBlocked &&
-      (budgetTier === 'minmax' || (budgetTier === 'balanced' && pStep5 < 0.25))
+    !useHomogenisingExalt &&
+    finishMod &&
+    !finishModBlocked &&
+    (budgetTier === 'minmax' || (budgetTier === 'balanced' && pStep5 < 0.25))
   );
 
   const exaltOmen = useCatalysingExalt
@@ -696,22 +699,19 @@ export function generateCraftingPlan(params: {
   });
 
   // 2. Quality / Sockets / Catalysts
+  // In jewellery, only show this prep step when Min-max actually applies Catalysts before a Catalysing Exalt.
   if (isJewellery) {
-    pushStep({
-      phase: 'base',
-      action:
-        budgetTier === 'minmax' && isRingOrAmulet
-          ? `Aplicar 20% calidad con ${catalyst.name} antes del Exalt catalizado`
-          : `Preparar base de joyería (${catalyst.name} para el remate)`,
-      currencyUsed: catalyst.name,
-      expectedMod: `Potencia afijos de ${catalyst.enhances} (+20% calidad)`,
-      probability: 100,
-      estimatedAttempts: 1,
-      notes:
-        budgetTier === 'minmax' && isRingOrAmulet
-          ? `En Min-max puedes consumir la calidad de ${catalyst.name} con Omen of Catalysing Exaltation para sesgar el Exalted Orb hacia ${catalyst.enhances}.`
-          : "La joyería no usa Armourer's Scrap ni Artificer's Orb. Guarda los Catalysts para potenciar tus mods finales.",
-    });
+    if (budgetTier === 'minmax' && isRingOrAmulet) {
+      pushStep({
+        phase: 'base',
+        action: `Aplicar 20% calidad con ${catalyst.name} antes del Exalt catalizado`,
+        currencyUsed: catalyst.name,
+        expectedMod: `Potencia afijos de ${catalyst.enhances} (+20% calidad)`,
+        probability: 100,
+        estimatedAttempts: 1,
+        notes: `En Min-max puedes consumir la calidad de ${catalyst.name} con Omen of Catalysing Exaltation para sesgar el Exalted Orb hacia ${catalyst.enhances}.`,
+      });
+    }
   } else {
     pushStep({
       phase: 'base',
@@ -755,25 +755,24 @@ export function generateCraftingPlan(params: {
         : budgetTier === 'basic' && firstMod && pStep3 < 0.2
           ? `Modo básico: prob. natural ${roundPct(pStep3 * 100)}%. Quédate con cualquier tier útil que mejore tu pieza actual.`
           : firstMod
-            ? `En PoE2 las Greater Essences suben de Mágico → Raro (paso siguiente), así que asegura primero el mod clave en mágico. Peso ${firstMod.weight} / pool ${
-                firstMod.type === 'prefix' ? totalPrefixWeight : totalSuffixWeight
-              } (${firstMod.type === 'prefix' ? 'prefijo' : 'sufijo'}).`
+            ? `En PoE2 las Greater Essences suben de Mágico → Raro (paso siguiente), así que asegura primero el mod clave en mágico. Peso ${firstMod.weight} / pool ${firstMod.type === 'prefix' ? totalPrefixWeight : totalSuffixWeight
+            } (${firstMod.type === 'prefix' ? 'prefijo' : 'sufijo'}).`
             : `Probabilidad estimada sobre el pool disponible (${chosenIlvl}).`,
     onFail:
       !firstModBlocked && roundPct(pStep3 * 100) < 100
         ? budgetTier === 'basic'
           ? {
-              action:
-                'En PoE2 no existe Orb of Scouring: si el Augment no te sirve, vende la base y empieza en otra normal limpia.',
-              currencyUsed: 'PoE2 Trade2 / Drop',
-              returnToStep: baseStepOrder,
-            }
+            action:
+              'En PoE2 no existe Orb of Scouring: si el Augment no te sirve, vende la base y empieza en otra normal limpia.',
+            currencyUsed: 'PoE2 Trade2 / Drop',
+            returnToStep: baseStepOrder,
+          }
           : {
-              action:
-                'Si el otro mod sí es bueno, usa Orb of Annulment para limpiarlo y repite Orb of Augmentation (si borra el mod bueno, vuelve al paso 1).',
-              currencyUsed: 'Orb of Annulment',
-              returnToStep: nextOrder,
-            }
+            action:
+              'Si el otro mod sí es bueno, usa Orb of Annulment para limpiarlo y repite Orb of Augmentation (si borra el mod bueno, vuelve al paso 1).',
+            currencyUsed: 'Orb of Annulment',
+            returnToStep: nextOrder,
+          }
         : undefined,
   });
 
@@ -794,46 +793,43 @@ export function generateCraftingPlan(params: {
       ? `"${secondModLabel}" requiere iLvl ${secondMod?.minIlvl}+ y está bloqueado con iLvl ${chosenIlvl}.`
       : step4Essence
         ? `Usa ${step4Essence.name} (${step4Essence.note}) sobre el ítem mágico — no necesitas Regal Orb ni Omen. Prob. natural era ${roundPct(
-            pStep4 * 100
-          )}%, así ahorras ~${attemptsFor(pStep4)} intentos.`
+          pStep4 * 100
+        )}%, así ahorras ~${attemptsFor(pStep4)} intentos.`
         : useOmenStep4
-          ? `Activa ${step4Omen} en tu inventario antes de tirar Regal Orb para forzar que añada un ${
-              secondMod?.type === 'prefix' ? 'prefijo' : 'sufijo'
-            }. Peso ${secondMod?.weight} / pool ${step4PoolTotal}.`
+          ? `Activa ${step4Omen} en tu inventario antes de tirar Regal Orb para forzar que añada un ${secondMod?.type === 'prefix' ? 'prefijo' : 'sufijo'
+          }. Peso ${secondMod?.weight} / pool ${step4PoolTotal}.`
           : secondMod
-            ? `Usa Regal Orb (no hay Greater Essence exacta para este afijo o estás en modo Básico). Peso ${secondMod.weight} / pool ${step4PoolTotal} (${
-                secondMod.type === 'prefix' ? 'prefijo' : 'sufijo'
-              }).`
+            ? `Usa Regal Orb (no hay Greater Essence exacta para este afijo o estás en modo Básico). Peso ${secondMod.weight} / pool ${step4PoolTotal} (${secondMod.type === 'prefix' ? 'prefijo' : 'sufijo'
+            }).`
             : 'Usa Regal Orb para convertir la base mágica en rara.',
     onFail:
       !useGreaterEssenceStep4 && !secondModBlocked && roundPct(pStep4 * 100) < 100
         ? budgetTier === 'basic'
           ? {
-              action:
-                'Si no mejora tu equipo actual, guárdala/véndela y vuelve a empezar en otra base normal limpia.',
-              currencyUsed: 'PoE2 Trade2 / Drop',
-              returnToStep: baseStepOrder,
-            }
+            action:
+              'Si no mejora tu equipo actual, guárdala/véndela y vuelve a empezar en otra base normal limpia.',
+            currencyUsed: 'PoE2 Trade2 / Drop',
+            returnToStep: baseStepOrder,
+          }
           : budgetTier === 'minmax'
             ? {
-                action: `Activa ${
-                  secondMod?.type === 'prefix'
-                    ? 'Omen of Sinistral Annulment'
-                    : 'Omen of Dextral Annulment'
+              action: `Activa ${secondMod?.type === 'prefix'
+                ? 'Omen of Sinistral Annulment'
+                : 'Omen of Dextral Annulment'
                 } + Orb of Annulment para retirar el mod malo y repite este paso (si vuelve a mágica, tira Regal Orb).`,
-                currencyUsed: 'Orb of Annulment',
-                omenUsed:
-                  secondMod?.type === 'prefix'
-                    ? 'Omen of Sinistral Annulment'
-                    : 'Omen of Dextral Annulment',
-                returnToStep: magicStepOrder + 1,
-              }
+              currencyUsed: 'Orb of Annulment',
+              omenUsed:
+                secondMod?.type === 'prefix'
+                  ? 'Omen of Sinistral Annulment'
+                  : 'Omen of Dextral Annulment',
+              returnToStep: magicStepOrder + 1,
+            }
             : {
-                action:
-                  'Tira Orb of Annulment para intentar quitar el mod malo y repetir el paso anterior (si elimina el mod bueno, reinicia en el paso 1).',
-                currencyUsed: 'Orb of Annulment',
-                returnToStep: magicStepOrder + 1,
-              }
+              action:
+                'Tira Orb of Annulment para intentar quitar el mod malo y repetir el paso anterior (si elimina el mod bueno, reinicia en el paso 1).',
+              currencyUsed: 'Orb of Annulment',
+              returnToStep: magicStepOrder + 1,
+            }
         : undefined,
   });
 
@@ -875,38 +871,35 @@ export function generateCraftingPlan(params: {
         : useHomogenisingExalt
           ? `Activa Omen of Homogenising Exaltation: el Exalted Orb añadirá un mod que comparta el tag "${sharedExaltTag}" con un afijo ya presente.`
           : useDirectionalExalt
-            ? `Activa ${exaltOmen} antes del Exalted Orb. Peso ${finishMod?.weight} / pool ${step5PoolTotal} (${
-                finishMod?.type === 'prefix' ? 'prefijo' : 'sufijo'
-              }).`
+            ? `Activa ${exaltOmen} antes del Exalted Orb. Peso ${finishMod?.weight} / pool ${step5PoolTotal} (${finishMod?.type === 'prefix' ? 'prefijo' : 'sufijo'
+            }).`
             : finishMod
-              ? `Opción sin Omen (Exalted Orb directo). Peso ${finishMod.weight} / pool ${step5PoolTotal} (${
-                  finishMod.type === 'prefix' ? 'prefijo' : 'sufijo'
-                }).`
+              ? `Opción sin Omen (Exalted Orb directo). Peso ${finishMod.weight} / pool ${step5PoolTotal} (${finishMod.type === 'prefix' ? 'prefijo' : 'sufijo'
+              }).`
               : 'Completa el objeto con Exalted Orb.',
     onFail:
       !finishModBlocked && roundPct(pStep5 * 100) < 100
         ? budgetTier === 'basic'
           ? {
-              action:
-                'Si ya mejora tu equipo, quédatela. Si no, tira un Chaos Orb (si te sobra) o reinicia en otra base limpia.',
-              currencyUsed: 'Chaos Orb',
-              returnToStep: nextOrder,
-            }
+            action:
+              'Si ya mejora tu equipo, quédatela. Si no, tira un Chaos Orb (si te sobra) o reinicia en otra base limpia.',
+            currencyUsed: 'Chaos Orb',
+            returnToStep: nextOrder,
+          }
           : budgetTier === 'minmax'
             ? {
-                action: `Usa ${erasureOmen} + Chaos Orb para eliminar solo el ${
-                  finishMod?.type === 'prefix' ? 'prefijo' : 'sufijo'
+              action: `Usa ${erasureOmen} + Chaos Orb para eliminar solo el ${finishMod?.type === 'prefix' ? 'prefijo' : 'sufijo'
                 } malo (o Omen of Whittling + Chaos Orb si es el mod de menor nivel) y vuelve a exaltar.`,
-                currencyUsed: 'Chaos Orb',
-                omenUsed: erasureOmen,
-                returnToStep: nextOrder,
-              }
+              currencyUsed: 'Chaos Orb',
+              omenUsed: erasureOmen,
+              returnToStep: nextOrder,
+            }
             : {
-                action:
-                  'Si quieres salvarla, tira Orb of Annulment para abrir hueco y repite este Exalted Orb; si borra un mod clave, vuelve al paso 1.',
-                currencyUsed: 'Orb of Annulment',
-                returnToStep: nextOrder,
-              }
+              action:
+                'Si quieres salvarla, tira Orb of Annulment para abrir hueco y repite este Exalted Orb; si borra un mod clave, vuelve al paso 1.',
+              currencyUsed: 'Orb of Annulment',
+              returnToStep: nextOrder,
+            }
         : undefined,
   });
 
@@ -965,7 +958,7 @@ export function generateCraftingPlan(params: {
     pushStep({
       phase: 'anoint',
       action: 'Instilar (Anoint) una Notable en The Withered Willow antes de bloquear el ítem',
-      currencyUsed: 'Liquid Ire + Liquid Guilt + Liquid Greed',
+      currencyUsed: 'Diluted Liquid Ire + Diluted Liquid Guilt + Diluted Liquid Greed',
       expectedMod: '1 Notable Pasiva extra gratis (ej. la de tu árbol objetivo)',
       probability: 100,
       estimatedAttempts: 1,
@@ -976,26 +969,30 @@ export function generateCraftingPlan(params: {
 
   // 10. Final finish: exact Runes / Catalysts + optional Sanctification or Vaal Orb
   if (isJewellery) {
-    pushStep({
-      phase: 'finish',
-      action:
-        budgetTier === 'minmax'
-          ? `Rematar calidad con ${catalyst.name} y (opcional) Santificar o Corromper`
-          : `Rematar calidad al 20% con ${catalyst.name}`,
-      currencyUsed:
-        budgetTier === 'minmax' ? `${catalyst.name} + Divine Orb` : catalyst.name,
-      omenUsed: budgetTier === 'minmax' ? 'Omen of Sanctification' : undefined,
-      expectedMod:
-        budgetTier === 'minmax'
-          ? `Calidad ${catalyst.enhances} + rolls 0.78×–1.22× (Sanctified)`
-          : `20% calidad potenciando ${catalyst.enhances}`,
-      probability: budgetTier === 'minmax' ? 50 : 100,
-      estimatedAttempts: 1,
-      notes:
-        budgetTier === 'minmax'
-          ? 'Omen of Sanctification + Divine Orb multiplica cada mod entre 0.78× y 1.22× y lo deja PERMANENTEMENTE bloqueado (sin más craft ni anoint). Alternativa de alto riesgo: Vaal Orb.'
-          : `${catalyst.name} potencia hasta un 20% todos los modificadores de ${catalyst.enhances}.`,
-    });
+    if (budgetTier !== 'basic') {
+      pushStep({
+        phase: 'finish',
+        action:
+          budgetTier === 'minmax'
+            ? `Rematar calidad con ${catalyst.name} y (opcional) Santificar o Corromper`
+            : `Rematar calidad al 20% con ${catalyst.name} (opcional según precio)`,
+        currencyUsed:
+          budgetTier === 'minmax'
+            ? `${catalyst.name} + Divine Orb`
+            : `${catalyst.name} (opcional)`,
+        omenUsed: budgetTier === 'minmax' ? 'Omen of Sanctification' : undefined,
+        expectedMod:
+          budgetTier === 'minmax'
+            ? `Calidad ${catalyst.enhances} + rolls 0.78×–1.22× (Sanctified)`
+            : `20% calidad potenciando ${catalyst.enhances}`,
+        probability: budgetTier === 'minmax' ? 50 : 100,
+        estimatedAttempts: 1,
+        notes:
+          budgetTier === 'minmax'
+            ? 'Omen of Sanctification + Divine Orb multiplica cada mod entre 0.78× y 1.22× y lo deja PERMANENTEMENTE bloqueado (sin más craft ni anoint). Alternativa de alto riesgo: Vaal Orb.'
+            : `${catalyst.name} potencia hasta un 20% todos los mods de ${catalyst.enhances}; revisa primero su precio en el Currency Exchange antes de gastarlo.`,
+      });
+    }
   } else {
     pushStep({
       phase: 'finish',
@@ -1067,7 +1064,7 @@ export function generateCraftingPlan(params: {
     affixPool,
     steps,
     alternativeTips,
-    tradeBaseUrl: buildNormalBaseTradeUrl(targetSlot, baseItem.name, chosenIlvl),
+    tradeBaseUrl: buildNormalBaseTradeUrl(targetSlot, baseItem.name, chosenIlvl, league),
   };
 }
 

@@ -264,6 +264,7 @@ function InlineEquipmentPreview({
 }) {
   const [tradeStatus, setTradeStatus] = useState<TradeStatusOption>('securable');
   const openCraftingForSlot = useBuildStore((state) => state.openCraftingForSlot);
+  const activeLeague = useMarketStore((state) => state.activeLeague);
 
   const enrichedDiff = buildEnrichedProposedItemDiff({
     slot,
@@ -289,6 +290,7 @@ function InlineEquipmentPreview({
     item: after,
     diff: enrichedDiff,
     recommendationText,
+    league: activeLeague,
     status: tradeStatus,
   });
 
@@ -401,7 +403,7 @@ function InlineEquipmentPreview({
       {/* Applied Trade2 filters summary */}
       <div className="mt-2 flex flex-wrap items-center gap-1 text-[10px] text-zinc-400">
         <Store className="mr-0.5 h-3 w-3 text-poe-gold/80" />
-        <span className="text-zinc-500">Filtros Trade:</span>
+        <span className="text-zinc-500">Filtros Trade ({activeLeague}):</span>
         {tradeLink.filterLabels.map((label, fIdx) => (
           <span
             key={fIdx}

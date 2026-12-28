@@ -23,6 +23,7 @@ import {
   type CurrencyIconKind,
 } from '@/core/crafting/currencyIcons';
 import {
+  buildCurrencyTrade2Url,
   buildDirectTrade2Url,
   MARKET_FLIP_OPPORTUNITIES,
   PROFIT_CRAFT_OPPORTUNITIES,
@@ -82,28 +83,47 @@ function MiniFallbackIcon({ kind }: { kind?: CurrencyIconKind }) {
   }
 }
 
-function CurrencyMiniChips({ names }: { names: string[] }) {
+function CurrencyMiniChips({
+  names,
+  league,
+  materialQuotes,
+}: {
+  names: string[];
+  league: string;
+  materialQuotes?: Record<string, MarketPriceQuote>;
+}) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {names.map((name) => {
+        const cleanName = name.replace(/\s*\(opcional\)\s*/gi, '').trim();
         const icon = resolveCraftingCurrencyIcons(name)[0];
+        const quote = materialQuotes?.[cleanName];
         return (
-          <span
+          <a
             key={name}
-            className="inline-flex items-center gap-1 rounded border border-poe-border bg-poe-panel px-1.5 py-0.5 text-[10px] text-zinc-300"
+            href={buildCurrencyTrade2Url(league, cleanName, 'securable')}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={`Abrir ${cleanName} en Trade2 (${league})`}
+            className="inline-flex items-center gap-1 rounded border border-poe-border bg-poe-panel px-1.5 py-0.5 text-[10px] text-zinc-300 transition hover:border-poe-gold/55 hover:text-poe-goldBright"
           >
             {icon?.iconUrl ? (
               <img
                 src={icon.iconUrl}
-                alt={name}
+                alt={cleanName}
                 className="h-3.5 w-3.5 object-contain"
                 loading="lazy"
               />
             ) : (
               <MiniFallbackIcon kind={icon?.kind} />
             )}
-            {name}
-          </span>
+            <span>{name}</span>
+            {quote && quote.minExalted > 0 && (
+              <span className="ml-0.5 rounded bg-poe-gold/15 px-1 font-mono text-[9px] font-semibold text-poe-goldBright">
+                {formatExOrDiv(quote.minExalted)}
+              </span>
+            )}
+          </a>
         );
       })}
     </div>
@@ -116,15 +136,18 @@ export function MarketProfitView() {
   const togglePurchased = useMarketStore((state) => state.togglePurchased);
   const removeItem = useMarketStore((state) => state.removeItem);
   const clearPurchased = useMarketStore((state) => state.clearPurchased);
+  const activeLeague = useMarketStore((state) => state.activeLeague);
+  const setActiveLeague = useMarketStore((state) => state.setActiveLeague);
 
   const isElectron = Boolean(window.poe2Api?.price?.checkMarketQuery);
 
   const [tab, setTab] = useState<MarketTab>('craft_profit');
   const [tier, setTier] = useState<MarketBudgetTier>('low');
   const [leagues, setLeagues] = useState<TradeLeagueOption[]>([...FALLBACK_POE2_LEAGUES]);
-  const [league, setLeague] = useState<string>(FALLBACK_POE2_LEAGUES[0].id);
   const [quotes, setQuotes] = useState<Record<string, MarketPriceQuote>>({});
+  const [materialQuotes, setMaterialQuotes] = useState<Record<string, MarketPriceQuote>>({});
   const [loadingIds, setLoadingIds] = useState<Record<string, boolean>>({});
+  const [loadingMatIds, setLoadingMatIds] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -133,10 +156,11 @@ export function MarketProfitView() {
     void Promise.all([api.getLeagues(), api.getSettings()]).then(([lRes, sRes]) => {
       if (lRes.ok && lRes.data?.length) {
         setLeagues(lRes.data);
-        setLeague(sRes.data?.league || lRes.data[0].id);
+        const preferred = sRes.data?.league || lRes.data[0].id;
+        setActiveLeague(preferred);
       }
     });
-  }, []);
+  }, [setActiveLeague]);
 
   const checkLiveQuote = async (
     id: string,
@@ -152,10 +176,10 @@ export function MarketProfitView() {
     });
     try {
       const res = await api.checkMarketQuery({
-        league,
+        league: activeLeague,
         status: 'securable',
         query,
-        cacheKey: `${id}::${league}`,
+        cacheKey: `${id}::${activeLeague}`,
       });
       if (!res.ok || !res.data) {
         setErrors((prev) => ({
@@ -167,6 +191,37 @@ export function MarketProfitView() {
       setQuotes((prev) => ({ ...prev, [id]: res.data! }));
     } finally {
       setLoadingIds((prev) => ({ ...prev, [id]: false }));
+    }
+  };
+
+  const checkMaterialsLive = async (craftId: string, names: string[]) => {
+    const api = window.poe2Api?.price;
+    if (!api?.checkMarketQuery) return;
+    setLoadingMatIds((prev) => ({ ...prev, [craftId]: true }));
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next[craftId];
+      return next;
+    });
+    try {
+      for (const rawName of names) {
+        const cleanName = rawName.replace(/\s*\(opcional\)\s*/gi, '').trim();
+        if (!cleanName || /recombinator/i.test(cleanName)) continue;
+        const res = await api.checkMarketQuery({
+          league: activeLeague,
+          status: 'securable',
+          query: { type: cleanName },
+          cacheKey: `mat::${cleanName.toLowerCase()}::${activeLeague}`,
+        });
+        if (res.ok && res.data) {
+          setMaterialQuotes((prev) => ({ ...prev, [cleanName]: res.data! }));
+        } else if (!res.ok && res.error) {
+          setErrors((prev) => ({ ...prev, [craftId]: `${cleanName}: ${res.error}` }));
+          if (/429/.test(res.error)) break;
+        }
+      }
+    } finally {
+      setLoadingMatIds((prev) => ({ ...prev, [craftId]: false }));
     }
   };
 
@@ -197,8 +252,8 @@ export function MarketProfitView() {
             <label className="flex items-center gap-1.5 text-xs text-zinc-400">
               <span>Liga:</span>
               <select
-                value={league}
-                onChange={(e) => setLeague(e.target.value)}
+                value={activeLeague}
+                onChange={(e) => setActiveLeague(e.target.value)}
                 className="rounded-lg border border-poe-border bg-poe-bg px-2.5 py-1.5 text-xs text-zinc-100 focus:border-poe-gold/60 focus:outline-none"
               >
                 {leagues.map((l) => (
@@ -275,18 +330,31 @@ export function MarketProfitView() {
 
       {/* TAB 1: PROFIT CRAFTING */}
       {tab === 'craft_profit' && (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="space-y-3">
+          <div className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-3.5 py-2 text-[11px] text-amber-100/85">
+            Los valores marcados como <strong>Ref. coste / Ref. venta</strong> son orientativos (los precios de currencies, omens y catalysts fluctúan a diario en cada liga). Pulsa en cualquier chip de currency para ver su precio en Trade2{isElectron ? ' o usa «Cotizar mat.» para consultar su floor unitario en vivo' : ''}.
+          </div>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {crafts.map((item) => {
             const live = quotes[item.id];
+            const quotedMatValues = item.currenciesHint
+              .map((n) => materialQuotes[n.replace(/\s*\(opcional\)\s*/gi, '').trim()])
+              .filter((q): q is MarketPriceQuote => Boolean(q && q.minExalted > 0));
+            const liveMatSumEx =
+              quotedMatValues.length > 0
+                ? quotedMatValues.reduce((acc, q) => acc + q.minExalted, 0)
+                : null;
+            const costEx = liveMatSumEx !== null ? Math.round(liveMatSumEx * 10) / 10 : item.estimatedCostEx;
             const saleEx = live && live.medianExalted > 0 ? live.medianExalted : item.estimatedSaleEx;
-            const profitEx = Math.round(saleEx - item.estimatedCostEx);
+            const profitEx = Math.round(saleEx - costEx);
             const roiPct =
-              item.estimatedCostEx > 0
-                ? Math.round((profitEx / item.estimatedCostEx) * 100)
+              costEx > 0
+                ? Math.round((profitEx / costEx) * 100)
                 : 0;
             const tradeUrl =
-              live?.tradeUrl ?? buildDirectTrade2Url(league, item.tradeQuery, 'securable');
+              live?.tradeUrl ?? buildDirectTrade2Url(activeLeague, item.tradeQuery, 'securable');
             const isLoading = Boolean(loadingIds[item.id]);
+            const isLoadingMats = Boolean(loadingMatIds[item.id]);
 
             return (
               <div
@@ -340,14 +408,18 @@ export function MarketProfitView() {
                 {/* Economics summary */}
                 <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-poe-border/70 bg-poe-bg p-2.5 text-center text-[11px]">
                   <div>
-                    <div className="text-[9px] uppercase text-zinc-500">Coste est.</div>
+                    <div className="text-[9px] uppercase text-zinc-500">
+                      {liveMatSumEx !== null
+                        ? `Coste vivo (${quotedMatValues.length}/${item.currenciesHint.length})`
+                        : 'Ref. coste'}
+                    </div>
                     <div className="font-mono font-semibold text-zinc-200">
-                      {formatExOrDiv(item.estimatedCostEx)}
+                      {formatExOrDiv(costEx)}
                     </div>
                   </div>
                   <div>
                     <div className="text-[9px] uppercase text-zinc-500">
-                      {live ? 'Base Trade2' : 'Venta est.'}
+                      {live ? 'Base Trade2' : 'Ref. venta'}
                     </div>
                     <div className="font-mono font-semibold text-poe-goldBright">
                       {live ? live.medianDisplay : formatExOrDiv(item.estimatedSaleEx)}
@@ -383,7 +455,11 @@ export function MarketProfitView() {
                 </div>
 
                 <div className="mt-2.5">
-                  <CurrencyMiniChips names={item.currenciesHint} />
+                  <CurrencyMiniChips
+                    names={item.currenciesHint}
+                    league={activeLeague}
+                    materialQuotes={materialQuotes}
+                  />
                 </div>
 
                 <p className="mt-2.5 flex-1 text-[11px] leading-relaxed text-zinc-400">
@@ -431,6 +507,22 @@ export function MarketProfitView() {
                   {isElectron && (
                     <button
                       type="button"
+                      disabled={isLoadingMats}
+                      onClick={() => void checkMaterialsLive(item.id, item.currenciesHint)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-200 transition hover:bg-sky-500/20 disabled:opacity-50"
+                    >
+                      {isLoadingMats ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3 w-3" />
+                      )}
+                      {liveMatSumEx !== null ? 'Recotizar mat.' : 'Cotizar mat.'}
+                    </button>
+                  )}
+
+                  {isElectron && (
+                    <button
+                      type="button"
                       disabled={isLoading}
                       onClick={() => void checkLiveQuote(item.id, item.tradeQuery)}
                       className="inline-flex items-center gap-1 rounded-lg border border-poe-border bg-poe-bg px-2.5 py-1.5 text-[11px] text-zinc-300 transition hover:border-zinc-500 disabled:opacity-50"
@@ -447,6 +539,7 @@ export function MarketProfitView() {
               </div>
             );
           })}
+          </div>
         </div>
       )}
 
@@ -460,7 +553,7 @@ export function MarketProfitView() {
               live && live.medianExalted > 0 ? live.medianExalted : flip.typicalSellEx;
             const spread = Math.round(sellEx - buyEx);
             const tradeUrl =
-              live?.tradeUrl ?? buildDirectTrade2Url(league, flip.tradeQuery, 'securable');
+              live?.tradeUrl ?? buildDirectTrade2Url(activeLeague, flip.tradeQuery, 'securable');
             const isLoading = Boolean(loadingIds[flip.id]);
 
             return (

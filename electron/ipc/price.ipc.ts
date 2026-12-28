@@ -1014,7 +1014,7 @@ export function registerPriceIpcHandlers(): void {
         const searchRes = await httpsJsonRequest<{ id?: string; result?: string[]; total?: number }>(
           'POST',
           `https://www.pathofexile.com/api/trade2/search/poe2/${encodeURIComponent(league)}`,
-          JSON.stringify(tradePayload)
+          tradePayload
         );
 
         if (searchRes.status === 429) {
@@ -1046,7 +1046,10 @@ export function registerPriceIpcHandlers(): void {
 
         await new Promise((r) => setTimeout(r, 650));
         const fetchRes = await httpsJsonRequest<{
-          result?: Array<{ listing?: { price?: { amount?: number; currency?: string } } }>;
+          result?: Array<{
+            listing?: { price?: { amount?: number; currency?: string } };
+            item?: { stackSize?: number };
+          }>;
         }>(
           'GET',
           `https://www.pathofexile.com/api/trade2/fetch/${ids.join(',')}?query=${encodeURIComponent(
@@ -1055,15 +1058,31 @@ export function registerPriceIpcHandlers(): void {
         );
 
         const priced = (fetchRes.data?.result ?? [])
-          .map((e) => e.listing?.price)
-          .filter(
-            (p): p is { amount: number; currency: string } =>
-              Boolean(p && typeof p.amount === 'number' && typeof p.currency === 'string')
-          )
-          .map((p) => ({
-            ...p,
-            ex: normalizePriceToExalted(p.amount, p.currency),
+          .map((e) => ({
+            price: e.listing?.price,
+            stackSize:
+              typeof e.item?.stackSize === 'number' && e.item.stackSize > 0
+                ? e.item.stackSize
+                : 1,
           }))
+          .filter(
+            (e): e is { price: { amount: number; currency: string }; stackSize: number } =>
+              Boolean(
+                e.price &&
+                  typeof e.price.amount === 'number' &&
+                  typeof e.price.currency === 'string'
+              )
+          )
+          .map((e) => {
+            const totalEx = normalizePriceToExalted(e.price.amount, e.price.currency);
+            const unitEx = totalEx / e.stackSize;
+            const unitAmt = Math.round((e.price.amount / e.stackSize) * 100) / 100;
+            return {
+              amount: unitAmt,
+              currency: e.price.currency,
+              ex: unitEx,
+            };
+          })
           .sort((a, b) => a.ex - b.ex);
 
         if (priced.length === 0) {
