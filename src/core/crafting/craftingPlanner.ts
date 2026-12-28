@@ -699,30 +699,19 @@ export function generateCraftingPlan(params: {
   });
 
   // 2. Quality / Sockets / Catalysts
+  // In jewellery, only show this prep step when Min-max actually applies Catalysts before a Catalysing Exalt.
   if (isJewellery) {
-    pushStep({
-      phase: 'base',
-      action:
-        budgetTier === 'minmax' && isRingOrAmulet
-          ? `Aplicar 20% calidad con ${catalyst.name} antes del Exalt catalizado`
-          : budgetTier === 'basic'
-            ? 'Saltar Catalysts en modo Básico y pasar directo al paso mágico'
-            : `Preparar base de joyería (opcional: ${catalyst.name} al final)`,
-      currencyUsed:
-        budgetTier === 'minmax' && isRingOrAmulet
-          ? catalyst.name
-          : 'PoE2 Trade2 / Drop',
-      expectedMod:
-        budgetTier === 'minmax' && isRingOrAmulet
-          ? `Potencia afijos de ${catalyst.enhances} (+20% calidad)`
-          : 'Base lista sin gastar Catalysts caros',
-      probability: 100,
-      estimatedAttempts: 1,
-      notes:
-        budgetTier === 'minmax' && isRingOrAmulet
-          ? `En Min-max puedes consumir la calidad de ${catalyst.name} con Omen of Catalysing Exaltation para sesgar el Exalted Orb hacia ${catalyst.enhances}.`
-          : `Los Catalysts (como ${catalyst.name}) suelen ser caros en el Currency Exchange y varían mucho por liga: compruébalos en Trade2 antes de usarlos.`,
-    });
+    if (budgetTier === 'minmax' && isRingOrAmulet) {
+      pushStep({
+        phase: 'base',
+        action: `Aplicar 20% calidad con ${catalyst.name} antes del Exalt catalizado`,
+        currencyUsed: catalyst.name,
+        expectedMod: `Potencia afijos de ${catalyst.enhances} (+20% calidad)`,
+        probability: 100,
+        estimatedAttempts: 1,
+        notes: `En Min-max puedes consumir la calidad de ${catalyst.name} con Omen of Catalysing Exaltation para sesgar el Exalted Orb hacia ${catalyst.enhances}.`,
+      });
+    }
   } else {
     pushStep({
       phase: 'base',
@@ -980,30 +969,30 @@ export function generateCraftingPlan(params: {
 
   // 10. Final finish: exact Runes / Catalysts + optional Sanctification or Vaal Orb
   if (isJewellery) {
-    pushStep({
-      phase: 'finish',
-      action:
-        budgetTier === 'minmax'
-          ? `Rematar calidad con ${catalyst.name} y (opcional) Santificar o Corromper`
-          : budgetTier === 'basic'
-            ? `(Opcional) Añadir ${catalyst.name} solo si ya lo tienes o compensa su precio`
+    if (budgetTier !== 'basic') {
+      pushStep({
+        phase: 'finish',
+        action:
+          budgetTier === 'minmax'
+            ? `Rematar calidad con ${catalyst.name} y (opcional) Santificar o Corromper`
             : `Rematar calidad al 20% con ${catalyst.name} (opcional según precio)`,
-      currencyUsed:
-        budgetTier === 'minmax'
-          ? `${catalyst.name} + Divine Orb`
-          : `${catalyst.name} (opcional)`,
-      omenUsed: budgetTier === 'minmax' ? 'Omen of Sanctification' : undefined,
-      expectedMod:
-        budgetTier === 'minmax'
-          ? `Calidad ${catalyst.enhances} + rolls 0.78×–1.22× (Sanctified)`
-          : `20% calidad potenciando ${catalyst.enhances}`,
-      probability: budgetTier === 'minmax' ? 50 : 100,
-      estimatedAttempts: 1,
-      notes:
-        budgetTier === 'minmax'
-          ? 'Omen of Sanctification + Divine Orb multiplica cada mod entre 0.78× y 1.22× y lo deja PERMANENTEMENTE bloqueado (sin más craft ni anoint). Alternativa de alto riesgo: Vaal Orb.'
-          : `${catalyst.name} potencia hasta un 20% todos los mods de ${catalyst.enhances}, pero en presupuesto bajo/medio revisa primero su precio en el Currency Exchange (a veces vale más que el propio anillo).`,
-    });
+        currencyUsed:
+          budgetTier === 'minmax'
+            ? `${catalyst.name} + Divine Orb`
+            : `${catalyst.name} (opcional)`,
+        omenUsed: budgetTier === 'minmax' ? 'Omen of Sanctification' : undefined,
+        expectedMod:
+          budgetTier === 'minmax'
+            ? `Calidad ${catalyst.enhances} + rolls 0.78×–1.22× (Sanctified)`
+            : `20% calidad potenciando ${catalyst.enhances}`,
+        probability: budgetTier === 'minmax' ? 50 : 100,
+        estimatedAttempts: 1,
+        notes:
+          budgetTier === 'minmax'
+            ? 'Omen of Sanctification + Divine Orb multiplica cada mod entre 0.78× y 1.22× y lo deja PERMANENTEMENTE bloqueado (sin más craft ni anoint). Alternativa de alto riesgo: Vaal Orb.'
+            : `${catalyst.name} potencia hasta un 20% todos los mods de ${catalyst.enhances}; revisa primero su precio en el Currency Exchange antes de gastarlo.`,
+      });
+    }
   } else {
     pushStep({
       phase: 'finish',
