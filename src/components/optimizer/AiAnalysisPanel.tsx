@@ -879,8 +879,14 @@ export function AiAnalysisPanel({
   // Always run the deterministic anti-hallucination validator on both fresh and cached reports.
   const report = useMemo(() => {
     if (!rawReport) return null;
-    return validateAiReport(rawReport, build, activeWeaponSet, cachedTree).report;
-  }, [activeWeaponSet, build, cachedTree, rawReport]);
+    return validateAiReport(
+      rawReport,
+      build,
+      activeWeaponSet,
+      cachedTree,
+      selectedPreferences.length > 0 ? selectedPreferences : rawReport.preferences
+    ).report;
+  }, [activeWeaponSet, build, cachedTree, rawReport, selectedPreferences]);
 
   const patch = useMemo(() => {
     return applyProposedChangesToBuild(
@@ -1220,7 +1226,13 @@ export function AiAnalysisPanel({
       };
     }
 
-    const validated = validateAiReport(patchReport, build, activeWeaponSet, cachedTree);
+    const validated = validateAiReport(
+      patchReport,
+      build,
+      activeWeaponSet,
+      cachedTree,
+      selectedPreferences.length > 0 ? selectedPreferences : rawReport?.preferences
+    );
     const { report: merged, summaryText } = mergeChatPatchIntoReport(
       rawReport,
       validated.report,

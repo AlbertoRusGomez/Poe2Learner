@@ -1,5 +1,6 @@
 import type {
   AiAnalysisReport,
+  AiOptimizationPreference,
   AiRecommendation,
   AiValidationSummary,
 } from '../../types/ai';
@@ -10,7 +11,10 @@ import {
   type EquipmentSlot,
 } from '../../types/build';
 import { isTwoHandedWeapon } from '../optimizer/buildAnalyzer';
-import { getDisconnectedAllocatedNodeIds } from '../optimizer/passiveTreePlanner';
+import {
+  getDisconnectedAllocatedNodeIds,
+  getNodePreferenceConflicts,
+} from '../optimizer/passiveTreePlanner';
 import type { PassiveTreeData } from '../passive-tree/treeData';
 import { getEquipmentForWeaponSet } from '../stats/statsCalculator';
 
@@ -119,8 +123,10 @@ export function validateAiReport(
   report: AiAnalysisReport,
   build: CharacterBuild,
   weaponSet: ActiveWeaponSet,
-  treeData?: PassiveTreeData | null
+  treeData?: PassiveTreeData | null,
+  preferences?: AiOptimizationPreference[]
 ): { report: AiAnalysisReport; summary: AiValidationSummary } {
+  const effectivePrefs = preferences ?? report.preferences ?? [];
   const equipment = getEquipmentForWeaponSet(build, weaponSet);
   let filteredCount = 0;
   let flaggedCount = 0;
@@ -295,6 +301,24 @@ export function validateAiReport(
         }
       }
 
+      if (usedGggTree && effectivePrefs.length > 0 && treeData) {
+        const recTargetLower = (rec.target ?? '').trim().toLowerCase();
+        const recTextLower = `${rec.title} ${rec.recommendedChange}`.toLowerCase();
+        for (const node of treeData.nodeMap.values()) {
+          if (!node.name || node.name.length < 4) continue;
+          const nodeLower = node.name.toLowerCase();
+          if (recTargetLower !== nodeLower && !recTextLower.includes(nodeLower)) continue;
+          const conflicts = getNodePreferenceConflicts(node, effectivePrefs);
+          if (conflicts.length > 0) {
+            const first = conflicts[0];
+            warnings.push(
+              `Trade-off contrario a "${first.label}": "${node.name}" incluye "${first.statLine}". Valora otra alternativa si priorizas ambas preferencias.`
+            );
+            break;
+          }
+        }
+      }
+
       if (warnings.length > 0) flaggedCount += 1;
       return warnings.length > 0 ? { ...rec, validationWarnings: warnings } : rec;
     }
@@ -384,6 +408,30 @@ export function validateAiReport(
         passiveTreeChanges: {
           ...sanitizedProposed.passiveTreeChanges,
           removeNodeIds: filteredRemoves,
+        },
+      };
+    }
+  }
+
+  if (
+    sanitizedProposed?.passiveTreeChanges &&
+    usedGggTree &&
+    treeData &&
+    effectivePrefs.length > 0
+  ) {
+    const cleanAdds = sanitizedProposed.passiveTreeChanges.addNodeIds.filter((id) => {
+      const node = treeData.nodeMap.get(id);
+      if (!node) return true;
+      return getNodePreferenceConflicts(node, effectivePrefs).length === 0;
+    });
+    if (cleanAdds.length !== sanitizedProposed.passiveTreeChanges.addNodeIds.length) {
+      filteredCount +=
+        sanitizedProposed.passiveTreeChanges.addNodeIds.length - cleanAdds.length;
+      sanitizedProposed = {
+        ...sanitizedProposed,
+        passiveTreeChanges: {
+          ...sanitizedProposed.passiveTreeChanges,
+          addNodeIds: cleanAdds,
         },
       };
     }

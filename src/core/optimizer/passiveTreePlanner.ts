@@ -74,34 +74,138 @@ const PREF_KEYWORDS: Record<AiOptimizationPreference, Array<{ pattern: RegExp; w
   ],
 };
 
+const NEGATIVE_STAT_PATTERN = /\b(?:reduced|less|minus|cannot)\b|-\s*\d+\s*%/i;
+
+const PREF_CONFLICT_RULES: Record<
+  AiOptimizationPreference,
+  { label: string; pattern: RegExp; penalty: number }
+> = {
+  survivability: {
+    label: 'Supervivencia',
+    pattern:
+      /armour|evasion|energy\s+shield|global\s+defenc|maximum\s+life|life\s+recov|recharge|resist/i,
+    penalty: 24,
+  },
+  chaos_res: {
+    label: 'Chaos Res',
+    pattern: /chaos\s+resist|all\s+resist|elemental\s+resist/i,
+    penalty: 22,
+  },
+  crit_scaling: {
+    label: 'Crítico',
+    pattern: /critical/i,
+    penalty: 20,
+  },
+  mapping_speed: {
+    label: 'Velocidad de mapping',
+    pattern: /movement\s+speed|attack\s+speed|skill\s+speed|cast\s+speed/i,
+    penalty: 18,
+  },
+  aoe_clear: {
+    label: 'Daño en área (AoE)',
+    pattern: /area\s+of\s+effect|area\s+damage/i,
+    penalty: 18,
+  },
+  single_target: {
+    label: 'Single Target',
+    pattern: /attack\s+damage|melee\s+damage|hit\s+damage|critical\s+damage/i,
+    penalty: 16,
+  },
+  low_budget: {
+    label: 'Presupuesto bajo',
+    pattern: /maximum\s+life|energy\s+shield|resist/i,
+    penalty: 14,
+  },
+  endgame_minmax: {
+    label: 'Min-max',
+    pattern: /maximum\s+life|energy\s+shield|armour|evasion/i,
+    penalty: 12,
+  },
+};
+
+export interface NodePreferenceConflict {
+  preference: AiOptimizationPreference;
+  label: string;
+  statLine: string;
+}
+
+/**
+ * Checks whether any negative modifier line on a passive node directly contradicts
+ * one of the user's selected optimization preferences (e.g. "25% reduced Armour,
+ * Evasion and Energy Shield" when "Supervivencia" is enabled).
+ */
+export function getNodePreferenceConflicts(
+  node: PassiveTreeNode,
+  preferences: AiOptimizationPreference[]
+): NodePreferenceConflict[] {
+  if (preferences.length === 0) return [];
+  const conflicts: NodePreferenceConflict[] = [];
+  const seen = new Set<string>();
+
+  for (const rawLine of node.stats) {
+    const line = rawLine.trim();
+    if (!NEGATIVE_STAT_PATTERN.test(line)) continue;
+    for (const pref of preferences) {
+      const rule = PREF_CONFLICT_RULES[pref];
+      if (rule && rule.pattern.test(line)) {
+        const key = `${pref}::${line}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          conflicts.push({ preference: pref, label: rule.label, statLine: line });
+        }
+      }
+    }
+  }
+
+  return conflicts;
+}
+
 function scoreNodeForPreferences(
   node: PassiveTreeNode,
   preferences: AiOptimizationPreference[],
   goalText = ''
 ): number {
-  const text = `${node.name} ${node.stats.join(' ')}`;
+  const positiveLines = node.stats.filter((line) => !NEGATIVE_STAT_PATTERN.test(line));
+  const negativeLines = node.stats.filter((line) => NEGATIVE_STAT_PATTERN.test(line));
+  const positiveText = `${node.name} ${positiveLines.join(' ')}`;
   let score = node.kind === 'notable' ? 6 : node.kind === 'keystone' ? 4 : 1;
 
   const activePrefs: AiOptimizationPreference[] =
     preferences.length > 0 ? preferences : ['survivability', 'single_target'];
 
+  // Score positive lines only so "reduced Energy Shield" never adds a +ES bonus
   for (const pref of activePrefs) {
     for (const rule of PREF_KEYWORDS[pref]) {
-      if (rule.pattern.test(text)) {
+      if (rule.pattern.test(positiveText)) {
         score += rule.weight;
+      }
+    }
+  }
+
+  // Strongly penalize negative stat lines that contradict active preferences
+  const conflicts = getNodePreferenceConflicts(node, activePrefs);
+  for (const conflict of conflicts) {
+    score -= PREF_CONFLICT_RULES[conflict.preference]?.penalty ?? 18;
+  }
+
+  // Also apply a mild penalty for generic defensive downsides even if survivability isn't selected
+  if (!activePrefs.includes('survivability')) {
+    for (const line of negativeLines) {
+      if (/armour|evasion|energy\s+shield|maximum\s+life|resist/i.test(line)) {
+        score -= 6;
       }
     }
   }
 
   // Also boost nodes matching explicit Spanish/English words in the AI recommendation or custom goal
   const goalLower = goalText.toLowerCase();
-  if (/escudo|energy shield|es\b/.test(goalLower) && /energy shield/i.test(text)) score += 9;
-  if (/vida|life/.test(goalLower) && /maximum life/i.test(text)) score += 9;
-  if (/caos|chaos/.test(goalLower) && /chaos resistance/i.test(text)) score += 10;
-  if (/cr[íi]tico|crit/.test(goalLower) && /critical/i.test(text)) score += 8;
-  if (/aoe|[áa]rea/.test(goalLower) && /area of effect|area damage/i.test(text)) score += 9;
-  if (/velocidad|speed/.test(goalLower) && /movement speed|attack speed/i.test(text)) score += 8;
-  if (/evasi[óo]n|evasion/.test(goalLower) && /evasion/i.test(text)) score += 6;
+  if (/escudo|energy shield|es\b/.test(goalLower) && /energy shield/i.test(positiveText)) score += 9;
+  if (/vida|life/.test(goalLower) && /maximum life/i.test(positiveText)) score += 9;
+  if (/caos|chaos/.test(goalLower) && /chaos resistance/i.test(positiveText)) score += 10;
+  if (/cr[íi]tico|crit/.test(goalLower) && /critical/i.test(positiveText)) score += 8;
+  if (/aoe|[áa]rea/.test(goalLower) && /area of effect|area damage/i.test(positiveText)) score += 9;
+  if (/velocidad|speed/.test(goalLower) && /movement speed|attack speed/i.test(positiveText)) score += 8;
+  if (/evasi[óo]n|evasion/.test(goalLower) && /evasion/i.test(positiveText)) score += 6;
 
   return score;
 }
@@ -331,6 +435,13 @@ function findBestConnectedPaths(
           path.reverse();
 
           if (path.length === 0 || addedNodes.length + path.length > maxTotalNodes) {
+            continue;
+          }
+
+          const hasConflict = path.some(
+            (n) => getNodePreferenceConflicts(n, preferences).length > 0
+          );
+          if (hasConflict) {
             continue;
           }
 
