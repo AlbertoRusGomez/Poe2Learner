@@ -190,6 +190,69 @@ function toNodeChange(node: PassiveTreeNode): AppliedNodeChange {
 }
 
 /**
+ * Identifies allocated passive nodes that are NOT reachable from any class start node
+ * in the main tree (i.e. disconnected islands enabled by jewels such as From Nothing
+ * or Controlled Metamorphosis). Excludes Ascendancy and Mastery nodes.
+ */
+export function getDisconnectedAllocatedNodeIds(
+  treeData: PassiveTreeData | null | undefined,
+  allocatedIds: Set<number>
+): Set<number> {
+  const disconnected = new Set<number>();
+  if (!treeData || treeData.nodeMap.size === 0 || allocatedIds.size === 0) {
+    return disconnected;
+  }
+
+  const startIds: number[] = [];
+  for (const id of allocatedIds) {
+    const node = treeData.nodeMap.get(id);
+    if (!node) continue;
+    if (node.kind === 'start' && !node.ascendancyId && !node.ascendancyName) {
+      startIds.push(id);
+    }
+  }
+
+  // If no explicit start node is inside allocatedIds, check allocated neighbors of any non-ascendancy start node
+  if (startIds.length === 0) {
+    for (const node of treeData.nodeMap.values()) {
+      if (node.kind !== 'start' || node.ascendancyId || node.ascendancyName) continue;
+      if (node.connections.some((cid) => allocatedIds.has(cid))) {
+        startIds.push(node.id);
+      }
+    }
+  }
+
+  // Without a reliable root, don't mistakenly treat the whole tree as disconnected
+  if (startIds.length === 0) {
+    return disconnected;
+  }
+
+  const visited = new Set<number>(startIds);
+  const queue = [...startIds];
+  let head = 0;
+  while (head < queue.length) {
+    const currId = queue[head++];
+    const curr = treeData.nodeMap.get(currId);
+    if (!curr) continue;
+    for (const nextId of curr.connections) {
+      if (!allocatedIds.has(nextId) || visited.has(nextId)) continue;
+      visited.add(nextId);
+      queue.push(nextId);
+    }
+  }
+
+  for (const id of allocatedIds) {
+    if (visited.has(id)) continue;
+    const node = treeData.nodeMap.get(id);
+    if (!node || node.isMastery || node.ascendancyId || node.ascendancyName) continue;
+    if (node.kind === 'start') continue;
+    disconnected.add(id);
+  }
+
+  return disconnected;
+}
+
+/**
  * Finds the best connected unallocated Notable/Keystone path (BFS, max 5 hops) from the
  * currently allocated passive tree matching the user's preferences & recommendation goal.
  */
@@ -316,6 +379,7 @@ function findSafeRefundLeaves(
 
   const remaining = new Set<number>(mainAllocated);
   const jewelIds = new Set(Object.keys(build.passiveTree.jewels ?? {}).map(Number));
+  const disconnectedIds = getDisconnectedAllocatedNodeIds(treeData, allAllocated);
   const refunded: PassiveTreeNode[] = [];
 
   for (let step = 0; step < countNeeded; step += 1) {
@@ -332,7 +396,8 @@ function findSafeRefundLeaves(
         node.ascendancyName ||
         node.isMastery ||
         node.isFree ||
-        jewelIds.has(id)
+        jewelIds.has(id) ||
+        disconnectedIds.has(id)
       ) {
         continue;
       }
@@ -405,7 +470,10 @@ export function buildPassiveTreeUpgradePlan(params: {
           return !def || isNodeCompatibleWithBuild(def, build);
         })
       : aiAddedNodes;
-  let removedNodes = aiRemovedNodes;
+  const disconnectedIds = getDisconnectedAllocatedNodeIds(treeData, allAllocated);
+  const removedNodes = aiRemovedNodes.filter((n) => !disconnectedIds.has(n.id));
+  const skippedDisconnectedCount = aiRemovedNodes.length - removedNodes.length;
+  let finalRemovedNodes = removedNodes;
 
   if (addedNodes.length === 0 && treeData && treeData.nodeMap.size > 0) {
     source = 'planner';
@@ -441,7 +509,7 @@ export function buildPassiveTreeUpgradePlan(params: {
 
   // Fill exact orange refund leaves whenever refunds are required (immediate respec or over level cap)
   if (refundsRequired > 0 && treeData && treeData.nodeMap.size > 0) {
-    const existingRemoved = new Set(removedNodes.map((n) => n.id));
+    const existingRemoved = new Set(finalRemovedNodes.map((n) => n.id));
     const safeLeaves = findSafeRefundLeaves(
       build,
       treeData,
@@ -451,10 +519,10 @@ export function buildPassiveTreeUpgradePlan(params: {
       preferences,
       goalText
     ).filter((n) => !existingRemoved.has(n.id));
-    removedNodes = [...removedNodes, ...safeLeaves.map(toNodeChange)];
+    finalRemovedNodes = [...finalRemovedNodes, ...safeLeaves.map(toNodeChange)];
   }
 
-  const actualRefundCount = removedNodes.length;
+  const actualRefundCount = finalRemovedNodes.length;
   const targetLevel = Math.min(MAX_CHARACTER_LEVEL, build.level + pointsFromLeveling);
 
   const effectiveMode: PassiveTreePlanResult['mode'] =
@@ -466,16 +534,22 @@ export function buildPassiveTreeUpgradePlan(params: {
           ? 'respec'
           : 'leveling';
 
+  const disconnectedNote =
+    skippedDisconnectedCount > 0
+      ? ` (Se conservaron ${skippedDisconnectedCount} nodo(s) desconectado(s) porque dependen de una joya equipada.)`
+      : '';
+
   const summary =
-    effectiveMode === 'leveling'
+    (effectiveMode === 'leveling'
       ? `Añade +${addedNodes.length} nodo(s) morado(s) usando puntos de subida de nivel (Lvl ${build.level} → ${targetLevel}), sin quitar nodos actuales.`
       : effectiveMode === 'hybrid'
         ? `Añade +${addedNodes.length} nodo(s) morado(s): ${pointsFromLeveling} por subir de nivel (hasta Lvl ${targetLevel}) y ${actualRefundCount} quitando los nodo(s) naranja marcados.`
-        : `Plan inmediato a nivel ${build.level}: quita ${actualRefundCount} nodo(s) naranja para liberar puntos y añade los +${addedNodes.length} nodo(s) morado(s).`;
+        : `Plan inmediato a nivel ${build.level}: quita ${actualRefundCount} nodo(s) naranja para liberar puntos y añade los +${addedNodes.length} nodo(s) morado(s).`) +
+    disconnectedNote;
 
   return {
     addedNodes,
-    removedNodes,
+    removedNodes: finalRemovedNodes,
     mode: effectiveMode,
     source,
     currentLevel: build.level,

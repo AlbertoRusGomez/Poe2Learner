@@ -43,6 +43,7 @@ REGLAS ANTI-ALUCINACIÓN:
   * Fracturing Orb (bloquea 1 T1), Recombinator (fusiona 2 bases), Breach Catalysts (Flesh/Neural/Carapace/Reaver/Adaptive Catalyst), Anoint de amuleto con 3 Liquid Emotions (SIEMPRE antes de Omen of Sanctification o Vaal Orb).
 - Revisa también nivel y calidad de gemas: si una gema principal tiene "quality" < 20 (o null = no registrada, verificar), recomienda subir su calidad al 20% con Gemcutter's Prism; si "lv" < 20, recomienda subirla a Lv 20 con Uncut Skill Gems.
 - En árbol y proposedChanges.passiveTreeChanges, usa SOLO IDs numéricos y nombres presentes en "tree" del dossier.
+- Si una joya habilita nodos desconectados (enablesDisconnected, From Nothing, Controlled Metamorphosis), NO recomiendes quitar esos nodos salvo que también recomiendes cambiar o retirar esa joya; si no, queda un hueco de joya muerto.
 - Prioriza según "prefs" y "goal" si existen. Responde en español.
 
 Devuelve ÚNICAMENTE JSON válido (sin markdown):
@@ -118,6 +119,7 @@ export function buildAiAnalysisPrompt(
     id: Number(nodeId),
     name: jewel.name,
     rarity: jewel.rarity,
+    ...(jewel.enablesDisconnected ? { enablesDisconnected: true } : {}),
     stats: jewel.stats.slice(0, 3),
   }));
 

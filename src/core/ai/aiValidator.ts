@@ -10,6 +10,7 @@ import {
   type EquipmentSlot,
 } from '../../types/build';
 import { isTwoHandedWeapon } from '../optimizer/buildAnalyzer';
+import { getDisconnectedAllocatedNodeIds } from '../optimizer/passiveTreePlanner';
 import type { PassiveTreeData } from '../passive-tree/treeData';
 import { getEquipmentForWeaponSet } from '../stats/statsCalculator';
 
@@ -142,6 +143,30 @@ export function validateAiReport(
   const offHandBlockedByTwoHand =
     isTwoHandedWeapon(equipment.weapon1) && !hasGiantsBloodKeystone(build, treeData);
 
+  // Detect disconnected passive islands enabled by jewels (e.g. From Nothing / Controlled Metamorphosis)
+  const allAllocated = new Set<number>([
+    ...build.passiveTree.allocatedNodeIds,
+    ...(build.passiveTree.weaponSet1NodeIds ?? []),
+    ...(build.passiveTree.weaponSet2NodeIds ?? []),
+  ]);
+  const disconnectedIds = getDisconnectedAllocatedNodeIds(treeData, allAllocated);
+  const disconnectedJewels = Object.values(build.passiveTree.jewels ?? {}).filter(
+    (j) =>
+      j.enablesDisconnected ||
+      /from nothing|controlled metamorphosis|megalomaniac|time-lost/i.test(
+        `${j.name} ${j.baseType ?? ''}`
+      )
+  );
+  const disconnectedJewelLabel =
+    disconnectedJewels.length > 0
+      ? disconnectedJewels.map((j) => j.name).join(', ')
+      : 'la joya que permite asignar nodos desconectados';
+  const mentionsJewelSwap = report.passiveTreeRecommendations.some((r) =>
+    /(?:quit|retir|cambi|reemplaz|sustituy|remove|replace|swap)[^.;,\n]{0,40}(?:joya|jewel|from nothing|metamorphosis|megalomaniac)/i.test(
+      `${r.title} ${r.recommendedChange}`
+    )
+  );
+
   // 1. Validate equipment recommendations
   const equipmentRecommendations: AiRecommendation[] = [];
   for (const rec of report.equipmentRecommendations) {
@@ -249,6 +274,27 @@ export function validateAiReport(
         }
       }
 
+      if (usedGggTree && disconnectedIds.size > 0) {
+        const recText = `${rec.title} ${rec.target ?? ''} ${rec.recommendedChange}`.toLowerCase();
+        const suggestsRemoving = /\b(quit(?:a|ar)|retir(?:a|ar)|desaloj(?:a|ar)|reembols(?:a|ar)|remove|refund|unallocate)\b/i.test(
+          recText
+        );
+        const recMentionsJewel = /(?:joya|jewel|from nothing|metamorphosis|megalomaniac)/i.test(
+          recText
+        );
+        if (suggestsRemoving && !recMentionsJewel) {
+          for (const dId of disconnectedIds) {
+            const dNode = treeData?.nodeMap.get(dId);
+            if (dNode && dNode.name.length >= 4 && recText.includes(dNode.name.toLowerCase())) {
+              warnings.push(
+                `"${dNode.name}" está en una isla desconectada habilitada por ${disconnectedJewelLabel}. Si lo retiras, cambia o retira también esa joya para no dejar un hueco muerto.`
+              );
+              break;
+            }
+          }
+        }
+      }
+
       if (warnings.length > 0) flaggedCount += 1;
       return warnings.length > 0 ? { ...rec, validationWarnings: warnings } : rec;
     }
@@ -314,7 +360,7 @@ export function validateAiReport(
     usedGggTree,
   };
 
-  const sanitizedProposed =
+  let sanitizedProposed =
     offHandBlockedByTwoHand && report.proposedChanges
       ? {
           ...report.proposedChanges,
@@ -323,6 +369,25 @@ export function validateAiReport(
           ),
         }
       : report.proposedChanges;
+
+  if (
+    sanitizedProposed?.passiveTreeChanges &&
+    disconnectedIds.size > 0 &&
+    !mentionsJewelSwap
+  ) {
+    const filteredRemoves = sanitizedProposed.passiveTreeChanges.removeNodeIds.filter(
+      (id) => !disconnectedIds.has(id)
+    );
+    if (filteredRemoves.length !== sanitizedProposed.passiveTreeChanges.removeNodeIds.length) {
+      sanitizedProposed = {
+        ...sanitizedProposed,
+        passiveTreeChanges: {
+          ...sanitizedProposed.passiveTreeChanges,
+          removeNodeIds: filteredRemoves,
+        },
+      };
+    }
+  }
 
   return {
     report: {
