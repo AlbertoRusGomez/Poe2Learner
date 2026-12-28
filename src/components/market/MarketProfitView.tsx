@@ -402,6 +402,12 @@ export function MarketProfitView() {
                         slot: item.slot,
                         baseType: item.baseType,
                         ilvl: item.minIlvl,
+                        budgetTier:
+                          item.tier === 'low'
+                            ? 'basic'
+                            : item.tier === 'high'
+                              ? 'minmax'
+                              : 'balanced',
                         sourceItemName: item.title,
                         targetModTexts: item.targetModTexts,
                       })

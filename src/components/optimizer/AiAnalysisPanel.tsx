@@ -95,6 +95,7 @@ import type {
   AiSettingsPublic,
   BuildAnalysisSummary,
   CharacterBuild,
+  CraftingBudgetTier,
   EquipmentSlot,
   EquippedItem,
   GemsAnalysis,
@@ -252,12 +253,14 @@ function InlineEquipmentPreview({
   diff,
   recommendationText,
   overcappedElements,
+  craftingBudgetTier,
 }: {
   slot: EquipmentSlot;
   currentItem: EquippedItem | null;
   diff: AppliedEquipmentDiff | undefined;
   recommendationText?: string;
   overcappedElements: string[];
+  craftingBudgetTier?: CraftingBudgetTier;
 }) {
   const [tradeStatus, setTradeStatus] = useState<TradeStatusOption>('securable');
   const openCraftingForSlot = useBuildStore((state) => state.openCraftingForSlot);
@@ -368,6 +371,7 @@ function InlineEquipmentPreview({
                 slot,
                 baseType: after.baseType,
                 ilvl: after.ilvl,
+                budgetTier: craftingBudgetTier,
                 sourceItemName: after.name,
                 targetModTexts: [
                   ...after.prefixes.map((m) => m.text),
@@ -1867,6 +1871,13 @@ export function AiAnalysisPanel({
                                 diff={diff}
                                 recommendationText={`${rec.title} ${rec.recommendedChange}`}
                                 overcappedElements={overcappedElements}
+                                craftingBudgetTier={
+                                  selectedPreferences.includes('low_budget')
+                                    ? 'basic'
+                                    : selectedPreferences.includes('endgame_minmax')
+                                      ? 'minmax'
+                                      : 'balanced'
+                                }
                               />
                             )}
                           </div>

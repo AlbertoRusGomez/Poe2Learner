@@ -228,15 +228,25 @@ export function CraftingView() {
       const matchStatKey = (text: string): string | null => {
         const lower = text.toLowerCase();
         if (lower.includes('movement speed')) return 'movement_speed_pct';
-        if (lower.includes('chaos resistance')) return 'chaos_resistance';
-        if (lower.includes('fire resistance')) return 'fire_resistance';
-        if (lower.includes('cold resistance')) return 'cold_resistance';
-        if (lower.includes('lightning resistance')) return 'lightning_resistance';
+        if (lower.includes('all elemental res')) return 'all_elemental_resistances';
+        if (lower.includes('chaos resistance') || lower.includes('chaos res')) return 'chaos_resistance';
+        if (lower.includes('fire resistance') || lower.includes('fire res')) return 'fire_resistance';
+        if (lower.includes('cold resistance') || lower.includes('cold res')) return 'cold_resistance';
+        if (lower.includes('lightning resistance') || lower.includes('lightning res')) return 'lightning_resistance';
         if (lower.includes('maximum life')) return 'flat_life';
         if (lower.includes('maximum mana')) return 'flat_mana';
+        if (lower.includes('evasion and energy shield') || lower.includes('evasion & es')) return 'local_evasion_es_pct';
+        if (lower.includes('global defenc') || lower.includes('global defens')) return 'global_defences_pct';
         if (lower.includes('energy shield') && lower.includes('%')) return 'local_es_pct';
         if (lower.includes('energy shield')) return 'local_flat_es';
         if (lower.includes('evasion')) return 'evasion_flat';
+        if (lower.includes('physical damage') && lower.includes('%')) return 'local_phys_pct';
+        if (lower.includes('physical damage') && lower.includes('attack')) return 'flat_phys_attack';
+        if (lower.includes('cold damage') && lower.includes('attack')) return 'flat_cold_attack';
+        if (lower.includes('spell damage')) return 'spell_damage_pct';
+        if (lower.includes('lightning damage')) return 'lightning_damage_pct';
+        if (lower.includes('melee skill')) return 'melee_gem_level';
+        if (lower.includes('item rarity') || lower.includes('rarity of items')) return 'item_rarity_pct';
         if (lower.includes('critical')) return 'crit_chance_pct';
         if (lower.includes('attack speed')) return 'attack_speed_pct';
         if (lower.includes('strength')) return 'strength';
@@ -267,6 +277,9 @@ export function CraftingView() {
         .map((id) => ALL_AFFIXES.find((a) => a.id === id)?.minIlvl ?? 80)
         .reduce((max, val) => Math.max(max, val), craftingHandoff.ilvl ?? 80);
       setChosenIlvl(Math.min(84, Math.max(50, desiredMinIlvl)));
+      if (craftingHandoff.budgetTier) {
+        setBudgetTier(craftingHandoff.budgetTier);
+      }
       setHandoffBanner(
         craftingHandoff.sourceItemName
           ? `Cargada propuesta del Optimizer: ${craftingHandoff.sourceItemName} (${getCraftingSlotLabel(targetSlot)})`

@@ -6,6 +6,7 @@ export interface CraftingHandoff {
   slot: EquipmentSlot;
   baseType?: string;
   ilvl?: number;
+  budgetTier?: CraftingBudgetTier;
   targetModTexts?: string[];
   sourceItemName?: string;
 }
