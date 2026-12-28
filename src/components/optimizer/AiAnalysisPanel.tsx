@@ -67,6 +67,7 @@ import {
   type AppliedEquipmentDiff,
   type AppliedSkillDiff,
 } from '@/core/optimizer/buildPatcher';
+import { computeBuildConstraints } from '@/core/optimizer/buildConstraints';
 import {
   estimateBuildDpsImpact,
   estimateSkillDpsDelta,
@@ -303,6 +304,16 @@ function InlineEquipmentPreview({
   const removedRunes = enrichedDiff?.removedRunes ?? [];
   const addedRunes = enrichedDiff?.addedRunes ?? [];
 
+  const isFullSwap = Boolean(
+    before && before.name.trim().toLowerCase() !== after.name.trim().toLowerCase()
+  );
+  const visiblePrefixes = after.prefixes.filter(
+    (m) => m.text && !/^<[^>]+>$/.test(m.text.trim()) && !/modrange/i.test(m.text)
+  );
+  const visibleSuffixes = after.suffixes.filter(
+    (m) => m.text && !/^<[^>]+>$/.test(m.text.trim()) && !/modrange/i.test(m.text)
+  );
+
   const hasRemoved =
     removedPrefixes.length > 0 ||
     removedSuffixes.length > 0 ||
@@ -318,7 +329,7 @@ function InlineEquipmentPreview({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide text-emerald-300">
-                Nuevo objeto propuesto
+                {isFullSwap ? 'Sustituye objeto completo' : 'Nuevo objeto propuesto'}
               </span>
               <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                 {SLOT_LABELS[slot]}
@@ -345,7 +356,7 @@ function InlineEquipmentPreview({
 
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-[10px] text-zinc-400">
-            {after.prefixes.length}/3P · {after.suffixes.length}/3S
+            {visiblePrefixes.length}/3P · {visibleSuffixes.length}/3S
           </span>
           <select
             aria-label={`Modo de compra Trade para ${SLOT_LABELS[slot]}`}
@@ -417,15 +428,20 @@ function InlineEquipmentPreview({
       </div>
 
       {/* FULL RESULTING NEW ITEM (Prefixes & Suffixes with NEW/UPGRADED mods highlighted) */}
+      {isFullSwap && visiblePrefixes.length === 0 && visibleSuffixes.length === 0 && (
+        <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200/90">
+          Sustitución completa: la recomendación no detalló valores numéricos exactos para los nuevos prefijos/sufijos.
+        </div>
+      )}
       <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 text-[11px]">
         <div className="space-y-1 rounded-lg border border-poe-border/70 bg-poe-bg/70 p-2.5">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-            Prefijos del nuevo objeto ({after.prefixes.length}/3)
+            Prefijos del nuevo objeto ({visiblePrefixes.length}/3)
           </div>
-          {after.prefixes.length === 0 ? (
+          {visiblePrefixes.length === 0 ? (
             <div className="text-zinc-600">—</div>
           ) : (
-            after.prefixes.map((m) => {
+            visiblePrefixes.map((m) => {
               const isNew = isNewlyAddedMod(m.text, addedPrefixes);
               return (
                 <div
@@ -456,12 +472,12 @@ function InlineEquipmentPreview({
 
         <div className="space-y-1 rounded-lg border border-poe-border/70 bg-poe-bg/70 p-2.5">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-            Sufijos del nuevo objeto ({after.suffixes.length}/3)
+            Sufijos del nuevo objeto ({visibleSuffixes.length}/3)
           </div>
-          {after.suffixes.length === 0 ? (
+          {visibleSuffixes.length === 0 ? (
             <div className="text-zinc-600">—</div>
           ) : (
-            after.suffixes.map((m) => {
+            visibleSuffixes.map((m) => {
               const isNew = isNewlyAddedMod(m.text, addedSuffixes);
               return (
                 <div
@@ -1167,6 +1183,11 @@ export function AiAnalysisPanel({
     [activeWeaponSet, build]
   );
 
+  const buildConstraints = useMemo(
+    () => computeBuildConstraints(build, activeWeaponSet, cachedTree),
+    [activeWeaponSet, build, cachedTree]
+  );
+
   // Always run the deterministic anti-hallucination validator on both fresh and cached reports.
   const report = useMemo(() => {
     if (!rawReport) return null;
@@ -1459,7 +1480,8 @@ export function AiAnalysisPanel({
         gemsAnalysis,
         activeWeaponSet,
         selectedPreferences,
-        customGoal
+        customGoal,
+        cachedTree
       );
 
       const result = await runAiAnalysis({
@@ -1495,7 +1517,8 @@ export function AiAnalysisPanel({
       build,
       activeWeaponSet,
       userQuestion,
-      assistantReply
+      assistantReply,
+      cachedTree
     );
 
     const groundedSummary: AiAnalysisReport['groundedContextSummary'] = {
@@ -1928,6 +1951,7 @@ export function AiAnalysisPanel({
                 onOpenSettings={onOpenSettings}
                 onApplyToReport={handleApplyChatToReport}
                 onSwitchToReport={() => setSubTab('report')}
+                treeData={cachedTree}
               />
             )}
 
@@ -1977,6 +2001,49 @@ export function AiAnalysisPanel({
                   <p className="mt-2 text-sm leading-relaxed text-zinc-200">
                     {report.executiveSummary}
                   </p>
+
+                  {/* Grounded PoE2 constraints strip (Spirit, STR/DEX/INT, item-granted skills) */}
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span
+                      title={
+                        buildConstraints.spirit.spiritSkills.length > 0
+                          ? `Gemas de Spirit: ${buildConstraints.spirit.spiritSkills.map((s) => s.name).join(', ')}`
+                          : 'Sin gemas de Spirit detectadas'
+                      }
+                      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono ${
+                        buildConstraints.spirit.unreserved !== null && buildConstraints.spirit.unreserved < 0
+                          ? 'border-red-500/45 bg-red-500/15 text-red-200'
+                          : buildConstraints.spirit.unreserved !== null && buildConstraints.spirit.unreserved <= 15
+                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                            : 'border-cyan-500/35 bg-cyan-500/10 text-cyan-200'
+                      }`}
+                    >
+                      Spirit:{' '}
+                      {buildConstraints.spirit.unreserved !== null
+                        ? `${buildConstraints.spirit.unreserved}/${buildConstraints.spirit.total} libre`
+                        : `~${buildConstraints.spirit.total} total · ${buildConstraints.spirit.spiritSkills.length} gema(s)`}
+                    </span>
+                    <span
+                      title={`Atributos (${buildConstraints.attributes.source})`}
+                      className="inline-flex items-center gap-1 rounded border border-poe-border bg-poe-bg px-2 py-0.5 font-mono text-zinc-300"
+                    >
+                      STR {buildConstraints.attributes.str}
+                      {buildConstraints.attributes.reqStr !== null ? `/${buildConstraints.attributes.reqStr}` : ''}
+                      {' · '}DEX {buildConstraints.attributes.dex}
+                      {buildConstraints.attributes.reqDex !== null ? `/${buildConstraints.attributes.reqDex}` : ''}
+                      {' · '}INT {buildConstraints.attributes.int}
+                      {buildConstraints.attributes.reqInt !== null ? `/${buildConstraints.attributes.reqInt}` : ''}
+                    </span>
+                    {buildConstraints.itemGrantedSkills.length > 0 && (
+                      <span
+                        title={`Skills innatas de equipo: ${buildConstraints.itemGrantedSkills.map((g) => `${g.skillName} (${g.itemName})`).join(', ')}`}
+                        className="inline-flex items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-amber-200"
+                      >
+                        {buildConstraints.itemGrantedSkills.length} innata(s) de equipo:{' '}
+                        {buildConstraints.itemGrantedSkills.map((g) => g.skillName).join(', ')}
+                      </span>
+                    )}
+                  </div>
 
                   {dpsImpact && (
                     <div

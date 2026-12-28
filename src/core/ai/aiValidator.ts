@@ -12,6 +12,13 @@ import {
 } from '../../types/build';
 import { isTwoHandedWeapon } from '../optimizer/buildAnalyzer';
 import {
+  computeBuildConstraints,
+  getBasicOrWeaponInnateInfo,
+  isSpiritGemName,
+  parseAttributeDeltaFromText,
+  parseFlatSpiritFromText,
+} from '../optimizer/buildConstraints';
+import {
   getDisconnectedAllocatedNodeIds,
   getNodePreferenceConflicts,
 } from '../optimizer/passiveTreePlanner';
@@ -43,28 +50,71 @@ const FAKE_SUPPORT_GEM_PATTERNS: RegExp[] = [
   /["'«`](?:chaos|fire|cold|lightning|elemental)\s+resistance["'»`]/i,
 ];
 
-const INVALID_TRIGGER_GEM_WARNINGS: Array<{ pattern: RegExp; badName: string; hint: string }> = [
+const INVALID_TRIGGER_GEM_WARNINGS: Array<{ pattern: RegExp; badName: string; replacement: string; hint: string }> = [
   {
-    pattern: /\bcast\s+on\s+damage\b/i,
+    pattern: /\bcast[\s-]+on[\s-]+(?:damage(?:\s+taken)?|dmg)\b/gi,
     badName: 'Cast on Damage',
+    replacement: 'Cast on Elemental Ailment',
     hint: 'Cast on Elemental Ailment o Cast on Critical',
   },
   {
-    pattern: /\bcast\s+when\s+damage\s+taken\b|\bcwdt?\b/i,
+    pattern: /\bcast[\s-]+when[\s-]+damage[\s-]+taken\b|\bcwdt?\b/gi,
     badName: 'Cast when Damage Taken',
+    replacement: 'Cast on Block',
     hint: 'Cast on Block / Cast on Charm Use / Cast on Dodge',
   },
   {
-    pattern: /\bcast\s+on\s+hit\b/i,
+    pattern: /\bcast[\s-]+on[\s-]+hit\b/gi,
     badName: 'Cast on Hit',
+    replacement: 'Cast on Critical',
     hint: 'Cast on Critical o Cast on Elemental Ailment',
   },
   {
-    pattern: /\bcast\s+on\s+(?:freeze|shock|ignite)\b/i,
+    pattern: /\bcast[\s-]+on[\s-]+(?:freeze|shock|ignite)\b/gi,
     badName: 'Cast on Freeze/Shock/Ignite',
+    replacement: 'Cast on Elemental Ailment',
     hint: 'Cast on Elemental Ailment',
   },
 ];
+
+function hasInvalidTriggerGem(text: string): boolean {
+  return INVALID_TRIGGER_GEM_WARNINGS.some((rule) => {
+    rule.pattern.lastIndex = 0;
+    return rule.pattern.test(text);
+  });
+}
+
+/**
+ * Deterministically replaces hallucinated/PoE1 trigger gem names (such as
+ * "Cast on Damage", "CWDT", "Cast on Hit", "Cast on Freeze/Shock/Ignite")
+ * with valid PoE2 Meta-gem names. Used on chat replies and report prose.
+ */
+export function sanitizeInvalidPoE2GemMentions(text: string): {
+  text: string;
+  replacements: Array<{ from: string; to: string; hint: string }>;
+} {
+  let out = text;
+  const replacements: Array<{ from: string; to: string; hint: string }> = [];
+  const seen = new Set<string>();
+
+  for (const rule of INVALID_TRIGGER_GEM_WARNINGS) {
+    rule.pattern.lastIndex = 0;
+    if (rule.pattern.test(out)) {
+      rule.pattern.lastIndex = 0;
+      out = out.replace(rule.pattern, rule.replacement);
+      if (!seen.has(rule.badName)) {
+        seen.add(rule.badName);
+        replacements.push({
+          from: rule.badName,
+          to: rule.replacement,
+          hint: rule.hint,
+        });
+      }
+    }
+  }
+
+  return { text: out, replacements };
+}
 
 const ADD_ACTION_PATTERN =
   /\b(añad(?:e|ir)|agreg(?:a|ar)|equip(?:a|ar)|incluy(?:e|e|r)|incorpor(?:a|ar)|pon(?:er)?|enlaz(?:a|ar)|add|slot|link)\b/i;
@@ -151,6 +201,14 @@ export function validateAiReport(
 ): { report: AiAnalysisReport; summary: AiValidationSummary } {
   const effectivePrefs = preferences ?? report.preferences ?? [];
   const equipment = getEquipmentForWeaponSet(build, weaponSet);
+  const constraints = computeBuildConstraints(build, weaponSet, treeData);
+  const spiritBySlot = new Map<EquipmentSlot, number>();
+  for (const sc of constraints.spirit.gearContributors) {
+    if (sc.slot !== 'jewel') {
+      spiritBySlot.set(sc.slot, (spiritBySlot.get(sc.slot) ?? 0) + sc.amount);
+    }
+  }
+  const equippedSkillNamesLower = new Set(build.skills.map((s) => s.name.trim().toLowerCase()));
   let filteredCount = 0;
   let flaggedCount = 0;
 
@@ -196,8 +254,10 @@ export function validateAiReport(
     )
   );
 
-  // 1. Validate equipment recommendations
+  // 1. Validate equipment recommendations (and deduplicate to max 1 entry per slot)
   const equipmentRecommendations: AiRecommendation[] = [];
+  const seenEquipmentSlots = new Set<EquipmentSlot>();
+  const replacedEquipmentSlots = new Set<EquipmentSlot>();
   for (const rec of report.equipmentRecommendations) {
     const warnings: string[] = [];
     const slot =
@@ -207,6 +267,18 @@ export function validateAiReport(
         return item && rec.target?.toLowerCase().includes(item.name.toLowerCase());
       }) ??
       null;
+
+    // Deduplicate conflicting recommendations targeting the same equipment slot
+    if (slot) {
+      if (seenEquipmentSlots.has(slot)) {
+        filteredCount += 1;
+        continue;
+      }
+      seenEquipmentSlots.add(slot);
+      if (/\b(cambiar|reemplazar|sustituir|replace|swap|craftear|craft)\b/i.test(`${rec.title} ${rec.recommendedChange}`)) {
+        replacedEquipmentSlots.add(slot);
+      }
+    }
 
     // Filter impossible off-hand weapon/shield/focus suggestions when wielding a 2H weapon
     if (offHandBlockedByTwoHand) {
@@ -267,6 +339,73 @@ export function validateAiReport(
         warnings.push(
           'Sapphire Ring da Cold Resistance; la base implícita de Chaos Resistance es Amethyst Ring.'
         );
+      }
+
+      // Check Spirit loss when replacing an item that provides +Spirit
+      const lostSpirit = spiritBySlot.get(slot) ?? 0;
+      if (
+        item &&
+        lostSpirit > 0 &&
+        /\b(cambiar|reemplazar|sustituir|replace|swap)\b/i.test(`${rec.title} ${rec.recommendedChange}`)
+      ) {
+        const structuredDiff = report.proposedChanges?.equipmentChanges.find((c) => c.slot === slot);
+        const addedSpiritInDiff = structuredDiff
+          ? [...structuredDiff.addPrefixes, ...structuredDiff.addSuffixes, ...structuredDiff.addRunes]
+              .reduce((sum, line) => sum + parseFlatSpiritFromText(line), 0)
+          : 0;
+        const mentionsSpirit = /\b(?:spirit|esp[íi]ritu)\b/i.test(rec.recommendedChange);
+        if (addedSpiritInDiff < lostSpirit && !mentionsSpirit) {
+          warnings.push(
+            `${item.name} aporta +${lostSpirit} Spirit. Al cambiarlo sin compensar Spirit podrías quedarte sin margen para tus gemas de reserva.`
+          );
+        }
+      }
+
+      // Check STR/DEX/INT attribute loss when replacing gear
+      const slotAttrs = constraints.attributes.bySlot[slot];
+      if (
+        item &&
+        slotAttrs &&
+        /\b(cambiar|reemplazar|sustituir|replace|swap)\b/i.test(`${rec.title} ${rec.recommendedChange}`)
+      ) {
+        const structuredDiff = report.proposedChanges?.equipmentChanges.find((c) => c.slot === slot);
+        const addedAttrs = { str: 0, dex: 0, int: 0 };
+        if (structuredDiff) {
+          for (const line of [...structuredDiff.addPrefixes, ...structuredDiff.addSuffixes, ...structuredDiff.addRunes]) {
+            const d = parseAttributeDeltaFromText(line);
+            addedAttrs.str += d.str;
+            addedAttrs.dex += d.dex;
+            addedAttrs.int += d.int;
+          }
+        }
+        const textAttrMention = {
+          str: /\b(?:strength|fuerza|str)\b/i.test(rec.recommendedChange),
+          dex: /\b(?:dexterity|destreza|dex)\b/i.test(rec.recommendedChange),
+          int: /\b(?:intelligence|inteligencia|int)\b/i.test(rec.recommendedChange),
+        };
+        const lostParts: string[] = [];
+        const checks: Array<['str' | 'dex' | 'int', string, number | null, number | null]> = [
+          ['str', 'STR', constraints.attributes.reqStr, constraints.attributes.slackStr],
+          ['dex', 'DEX', constraints.attributes.reqDex, constraints.attributes.slackDex],
+          ['int', 'INT', constraints.attributes.reqInt, constraints.attributes.slackInt],
+        ];
+        for (const [k, label, req, slack] of checks) {
+          const loss = slotAttrs[k] - addedAttrs[k];
+          if (loss <= 0 || textAttrMention[k]) continue;
+          const tight = slack !== null ? slack - loss < 10 : loss >= 18;
+          if (tight) {
+            lostParts.push(
+              req !== null && slack !== null
+                ? `-${loss} ${label} (margen actual ${slack >= 0 ? `+${slack}` : slack})`
+                : `-${loss} ${label}`
+            );
+          }
+        }
+        if (lostParts.length > 0) {
+          warnings.push(
+            `${item.name} aporta atributos clave (${lostParts.join(', ')}). Compénsalos en otra pieza o nodos del árbol para no romper requisitos de equipo/gemas.`
+          );
+        }
       }
     }
 
@@ -347,17 +486,43 @@ export function validateAiReport(
     }
   );
 
-  // 3. Validate gem/support recommendations (filter fake resistance support gems, flag duplicates)
+  // 3. Validate gem/support recommendations (filter fake resistance support gems, invalid triggers,
+  //    impossible removals of basic/weapon-innate skills, duplicate Meta-gem cards, and enforce Spirit budget)
   const gemsRecommendations: AiRecommendation[] = [];
+  const seenAddedMetaGems = new Set<string>();
+  const SPIRIT_CANDIDATES = [
+    'cast on critical',
+    'cast on elemental ailment',
+    'cast on block',
+    'cast on dodge',
+    'cast on charm use',
+    'cast on melee kill',
+    'cast on melee stun',
+    'cast on minion death',
+    'curse on block',
+    'herald of ice',
+    'herald of thunder',
+    'herald of ash',
+    'ghost dance',
+    'charge infusion',
+    'archmage',
+    'blasphemy',
+    'blink',
+    'arctic armour',
+    'combat frenzy',
+    'berserk',
+  ];
+
+  const activeSpiritNamesLower = constraints.spirit.spiritSkills.map((s) =>
+    s.name.trim().toLowerCase()
+  );
 
   for (const rec of report.gemsRecommendations) {
     const combinedText = `${rec.title} ${rec.recommendedChange}`;
     const isFakeResSupport = FAKE_SUPPORT_GEM_PATTERNS.some((pat) =>
       pat.test(combinedText)
     );
-    const isNonExistentTrigger = INVALID_TRIGGER_GEM_WARNINGS.some((rule) =>
-      rule.pattern.test(combinedText)
-    );
+    const isNonExistentTrigger = hasInvalidTriggerGem(combinedText);
 
     if (isFakeResSupport || isNonExistentTrigger) {
       filteredCount += 1;
@@ -365,6 +530,140 @@ export function validateAiReport(
     }
 
     const warnings: string[] = [];
+    const recTextLower = combinedText.toLowerCase();
+    const recTitleLower = rec.title.toLowerCase();
+
+    // Check basic weapon attacks & weapon/shield/dual-wield innate skills (0 Spirit, CANNOT be removed/replaced!)
+    const triesToRemoveProtected =
+      /\b(quit(?:a|ar)|retir(?:a|ar)|elimin(?:a|ar)|desactiv(?:a|ar)|sustituy(?:e|r)|reemplaz(?:a|ar)|remove|drop|disable|replace)\b/i.test(
+        combinedText
+      );
+    let filteredBasicRemoval = false;
+    for (const basic of constraints.basicOrInnateSkills) {
+      const bLower = basic.skillName.trim().toLowerCase();
+      if (!bLower) continue;
+      const escBasic = escapeRegExp(bLower);
+      const targetsBasicForRemoval = new RegExp(
+        `\\b(quit(?:a|ar)|retir(?:a|ar)|elimin(?:a|ar)|desactiv(?:a|ar)|sustituy(?:e|r)|reemplaz(?:a|ar)|remove|drop|disable|replace)\\b[^.;,\\n]{0,30}\\b${escBasic}\\b`,
+        'i'
+      ).test(combinedText);
+      const titleRemovesBasic =
+        recTitleLower.includes(bLower) &&
+        /\b(quit(?:a|ar)|retir(?:a|ar)|elimin(?:a|ar)|reemplaz(?:a|ar)|sustituy(?:e|r)|remove|replace)\b/i.test(
+          rec.title
+        );
+      if (targetsBasicForRemoval || titleRemovesBasic) {
+        // Impossible PoE2 action: cannot remove/replace Sword Slash, Parry, Raise Shield, etc.
+        filteredCount += 1;
+        filteredBasicRemoval = true;
+        break;
+      }
+      if (
+        (rec.target?.toLowerCase().includes(bLower) || recTextLower.includes(bLower)) &&
+        /\b(?:consume|reserva|gasta)\s+[^.;,\n]{0,20}(?:esp[íi]ritu|spirit)\b/i.test(
+          `${rec.currentIssue} ${rec.expectedImpact}`
+        )
+      ) {
+        warnings.push(
+          `"${basic.skillName}" es ${basic.reason}: no consume ni libera Spirit.`
+        );
+      }
+    }
+    if (filteredBasicRemoval) continue;
+
+    // Also guard `rec.target` directly even if basic skill wasn't in `build.skills`
+    if (triesToRemoveProtected && rec.target) {
+      const targetBasic = getBasicOrWeaponInnateInfo(rec.target);
+      if (
+        targetBasic &&
+        /\b(quit(?:a|ar)|retir(?:a|ar)|elimin(?:a|ar)|reemplaz(?:a|ar)|sustituy(?:e|r)|remove|replace)\b/i.test(
+          rec.title
+        )
+      ) {
+        filteredCount += 1;
+        continue;
+      }
+    }
+
+    // Deduplicate cards that propose introducing the SAME Meta/trigger gem twice (e.g. two "Cast on Melee Kill" cards)
+    const introducedMetaGem = SPIRIT_CANDIDATES.find(
+      (g) =>
+        (g.startsWith('cast on ') || g === 'curse on block') &&
+        recTitleLower.includes(g) &&
+        !equippedSkillNamesLower.has(g)
+    );
+    if (introducedMetaGem) {
+      if (seenAddedMetaGems.has(introducedMetaGem)) {
+        filteredCount += 1;
+        continue;
+      }
+      seenAddedMetaGems.add(introducedMetaGem);
+    }
+
+    // Check item-granted / innate skills: cannot remove without also replacing the granting item
+    const proposesRemoving = triesToRemoveProtected;
+    for (const granted of constraints.itemGrantedSkills) {
+      const skillLower = granted.skillName.trim().toLowerCase();
+      if (!skillLower || !recTextLower.includes(skillLower)) continue;
+      if (!proposesRemoving) continue;
+      const itemReplacedInReport =
+        replacedEquipmentSlots.has(granted.slot) ||
+        Boolean(
+          report.proposedChanges?.equipmentChanges.some(
+            (c) => c.slot === granted.slot && c.action === 'replace'
+          )
+        );
+      if (!itemReplacedInReport) {
+        warnings.push(
+          `"${granted.skillName}" es una habilidad innata otorgada por ${granted.itemName} (${granted.slot}). No puedes quitarla sin cambiar o sustituir ese objeto.`
+        );
+        break;
+      }
+    }
+
+    // Check Spirit budget when suggesting adding a new Spirit / Meta gem.
+    // IMPORTANT: only count as "freeing Spirit" if it explicitly removes an ACTIVE Spirit gem
+    // (NOT "Reemplazar Sword Slash por Cast on Critical"!) or explicitly adds +X Spirit.
+    const proposesAddingNewGem =
+      /\b(añad(?:e|ir)|agreg(?:a|ar)|equip(?:a|ar)|coloc(?:a|ar)|pon(?:er)?|insert(?:a|ar)|reemplaz(?:a|ar)|sustituy(?:e|r)|add|use|replace)\b/i.test(
+        combinedText
+      );
+    const removesActiveSpiritGem = activeSpiritNamesLower.some((sName) =>
+      new RegExp(
+        `\\b(libera(?:r)?|quit(?:a|ar)|retir(?:a|ar)|elimin(?:a|ar)|desactiv(?:a|ar)|reemplaz(?:a|ar)|sustituy(?:e|r)|swap|free|remove|replace)\\b[^.;,\\n]{0,30}\\b${escapeRegExp(
+          sName
+        )}\\b`,
+        'i'
+      ).test(combinedText)
+    );
+    const addsFlatSpirit = /\+\s*\d+\s*(?:to\s+|de\s+)?(?:spirit|esp[íi]ritu)\b/i.test(
+      combinedText
+    );
+    const spiritTight =
+      constraints.spirit.unreserved !== null
+        ? constraints.spirit.unreserved <= 15
+        : constraints.spirit.spiritSkills.length >= 2;
+    if (proposesAddingNewGem && spiritTight && !removesActiveSpiritGem && !addsFlatSpirit) {
+      const addedSpiritGem = SPIRIT_CANDIDATES.find(
+        (g) =>
+          recTextLower.includes(g) &&
+          !equippedSkillNamesLower.has(g) &&
+          isSpiritGemName(g)
+      );
+      if (addedSpiritGem) {
+        const displayGemName = addedSpiritGem
+          .replace(/\b[a-z]/g, (ch) => ch.toUpperCase())
+          .replace(/\b(On|Of|The)\b/g, (w) => w.toLowerCase());
+        const marginText =
+          constraints.spirit.unreserved !== null
+            ? `tienes ${constraints.spirit.unreserved} libre de ${constraints.spirit.total} Spirit`
+            : `tienes ${constraints.spirit.spiritSkills.length} gemas de Spirit activas (~${constraints.spirit.total} total sin reserva exportada)`;
+        warnings.push(
+          `Presupuesto de Spirit ajustado: ${marginText}. Para usar "${displayGemName}", libera Spirit quitando una gema de reserva real (${constraints.spirit.spiritSkills.map((s) => s.name).join(', ') || 'aura/herald'}) o añade +Spirit en equipo.`
+        );
+      }
+    }
+
     if (
       /como\s+soporte\s+de\s+ice\s+nova|soporte\s+cold\s+snap|cold\s+snap\s*\([^)]*\)\s+como\s+soporte/i.test(
         combinedText
@@ -412,22 +711,26 @@ export function validateAiReport(
     );
   }
 
-  const summary: AiValidationSummary = {
-    checked: true,
-    filteredCount,
-    flaggedCount,
-    usedGggTree,
-  };
-
-  let sanitizedProposed =
-    offHandBlockedByTwoHand && report.proposedChanges
-      ? {
-          ...report.proposedChanges,
-          equipmentChanges: report.proposedChanges.equipmentChanges.filter(
-            (c) => c.slot !== 'weapon2'
-          ),
-        }
-      : report.proposedChanges;
+  let sanitizedProposed = report.proposedChanges;
+  if (sanitizedProposed) {
+    const seenChangeSlots = new Set<EquipmentSlot>();
+    const dedupedEquipChanges = sanitizedProposed.equipmentChanges.filter((c) => {
+      if (offHandBlockedByTwoHand && c.slot === 'weapon2') {
+        filteredCount += 1;
+        return false;
+      }
+      if (seenChangeSlots.has(c.slot)) {
+        filteredCount += 1;
+        return false;
+      }
+      seenChangeSlots.add(c.slot);
+      return true;
+    });
+    sanitizedProposed = {
+      ...sanitizedProposed,
+      equipmentChanges: dedupedEquipChanges,
+    };
+  }
 
   if (
     sanitizedProposed?.passiveTreeChanges &&
@@ -472,11 +775,78 @@ export function validateAiReport(
     }
   }
 
+  if (sanitizedProposed?.skillChanges) {
+    const cleanSkillChanges = sanitizedProposed.skillChanges.filter((sc) => {
+      if (hasInvalidTriggerGem(sc.skillName)) {
+        filteredCount += 1;
+        return false;
+      }
+      return true;
+    }).map((sc) => ({
+      ...sc,
+      // Never allow Meta-gems / Spirit gems (e.g. Cast on Critical) to be attached as support gems!
+      addSupports: sc.addSupports.filter(
+        (s) => !hasInvalidTriggerGem(s) && !isSpiritGemName(s)
+      ),
+      removeSupports: sc.removeSupports.filter((s) => !hasInvalidTriggerGem(s)),
+      reason: sc.reason ? sanitizeInvalidPoE2GemMentions(sc.reason).text : sc.reason,
+    }));
+    sanitizedProposed = {
+      ...sanitizedProposed,
+      skillChanges: cleanSkillChanges,
+    };
+  }
+
+  // Sanitize any remaining non-existent trigger mentions inside report prose/summary/other sections
+  const sanitizeRecText = (rec: AiRecommendation): AiRecommendation => {
+    const sTitle = sanitizeInvalidPoE2GemMentions(rec.title);
+    const sIssue = sanitizeInvalidPoE2GemMentions(rec.currentIssue);
+    const sChange = sanitizeInvalidPoE2GemMentions(rec.recommendedChange);
+    const sImpact = sanitizeInvalidPoE2GemMentions(rec.expectedImpact);
+    const allRep = [
+      ...sTitle.replacements,
+      ...sIssue.replacements,
+      ...sChange.replacements,
+      ...sImpact.replacements,
+    ];
+    if (allRep.length === 0) return rec;
+    const warnings = [...(rec.validationWarnings ?? [])];
+    const uniqueFrom = Array.from(new Set(allRep.map((r) => `«${r.from}» → «${r.to}»`)));
+    warnings.push(`Validador local: corregido trigger inexistente (${uniqueFrom.join(', ')}).`);
+    flaggedCount += 1;
+    return {
+      ...rec,
+      title: sTitle.text,
+      currentIssue: sIssue.text,
+      recommendedChange: sChange.text,
+      expectedImpact: sImpact.text,
+      validationWarnings: warnings,
+    };
+  };
+
+  const sanitizedSummaryText = sanitizeInvalidPoE2GemMentions(report.executiveSummary).text;
+  const sanitizedStrengths = report.strengths.map((s) => sanitizeInvalidPoE2GemMentions(s).text);
+  const sanitizedWeaknesses = report.weaknesses.map((s) => sanitizeInvalidPoE2GemMentions(s).text);
+  const sanitizedQuickWins = report.quickWins.map((s) => sanitizeInvalidPoE2GemMentions(s).text);
+  const sanitizedEqRecs = equipmentRecommendations.map(sanitizeRecText);
+  const sanitizedPtRecs = passiveTreeRecommendations.map(sanitizeRecText);
+
+  const summary: AiValidationSummary = {
+    checked: true,
+    filteredCount,
+    flaggedCount,
+    usedGggTree,
+  };
+
   return {
     report: {
       ...report,
-      equipmentRecommendations,
-      passiveTreeRecommendations,
+      executiveSummary: sanitizedSummaryText,
+      strengths: sanitizedStrengths,
+      weaknesses: sanitizedWeaknesses,
+      quickWins: sanitizedQuickWins,
+      equipmentRecommendations: sanitizedEqRecs,
+      passiveTreeRecommendations: sanitizedPtRecs,
       gemsRecommendations,
       proposedChanges: sanitizedProposed,
       validationSummary: summary,

@@ -90,6 +90,16 @@ function normalizeItem(raw: unknown, slot: EquipmentSlot): EquippedItem | null {
     ...(icon ? { icon } : {}),
     ...(maxRuneSockets !== undefined ? { maxRuneSockets } : {}),
     ...(runes && runes.length > 0 ? { runes } : {}),
+    ...(typeof raw.spirit === 'number' && Number.isFinite(raw.spirit) && raw.spirit > 0
+      ? { spirit: Math.round(raw.spirit) }
+      : {}),
+    ...(Array.isArray(raw.grantedSkills)
+      ? {
+          grantedSkills: raw.grantedSkills.filter(
+            (s): s is string => typeof s === 'string' && s.trim().length > 0
+          ),
+        }
+      : {}),
     implicits: normalizeMods(raw.implicits, `${slot}-imp`),
     prefixes: normalizeMods(raw.prefixes, `${slot}-pre`),
     suffixes: normalizeMods(raw.suffixes, `${slot}-suf`),
@@ -181,6 +191,18 @@ function normalizeSkills(raw: unknown): SkillGroup[] {
           ? skill.dpsSource
           : undefined;
 
+      const grantedBySlot =
+        typeof skill.grantedBySlot === 'string' &&
+        (EQUIPMENT_SLOTS as readonly string[]).includes(skill.grantedBySlot)
+          ? (skill.grantedBySlot as EquipmentSlot)
+          : undefined;
+      const grantedByItem =
+        typeof skill.grantedByItem === 'string' && skill.grantedByItem.trim().length > 0
+          ? skill.grantedByItem.trim()
+          : undefined;
+      const isSpiritSkill =
+        typeof skill.isSpiritSkill === 'boolean' ? skill.isSpiritSkill : undefined;
+
       return {
         name: String(skill.name),
         level: Math.max(1, Math.round(toFiniteNumber(skill.level, 1))),
@@ -192,6 +214,9 @@ function normalizeSkills(raw: unknown): SkillGroup[] {
         ...(supportIcons ? { supportIcons } : {}),
         ...(dps !== undefined ? { dps } : {}),
         ...(dpsSource ? { dpsSource } : {}),
+        ...(grantedBySlot ? { grantedBySlot } : {}),
+        ...(grantedByItem ? { grantedByItem } : {}),
+        ...(isSpiritSkill !== undefined ? { isSpiritSkill } : {}),
       };
     });
 }

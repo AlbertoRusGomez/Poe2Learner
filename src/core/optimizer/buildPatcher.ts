@@ -158,6 +158,73 @@ function nodeToSummary(
   };
 }
 
+function isValidModText(text: string | undefined): boolean {
+  if (!text) return false;
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (/^<[^>]+>$/.test(trimmed) || /modrange/i.test(trimmed)) return false;
+  return true;
+}
+
+function sanitizeItemMods(item: EquippedItem): void {
+  item.implicits = item.implicits.filter((m) => isValidModText(m.text));
+  item.prefixes = item.prefixes.filter((m) => isValidModText(m.text));
+  item.suffixes = item.suffixes.filter((m) => isValidModText(m.text));
+}
+
+const DEFAULT_BASE_BY_SLOT: Record<EquipmentSlot, string> = {
+  helm: 'Ancestral Tiara',
+  body: 'Sleek Jacket',
+  gloves: 'Spined Bracers',
+  boots: 'Daggerfoot Shoes',
+  belt: 'Heavy Belt',
+  amulet: 'Gold Amulet',
+  ring1: 'Amethyst Ring',
+  ring2: 'Amethyst Ring',
+  weapon1: 'Imperial Sword',
+  weapon2: 'Tawhoan Tower Shield',
+};
+
+function extractFullReplacementFromText(
+  before: EquippedItem | null,
+  recommendationText: string
+): { newName: string; newRarity: 'rare' | 'unique' | 'magic' } | null {
+  if (!recommendationText.trim()) return null;
+
+  // Match case-insensitive verb/preposition, then require a capitalized item name
+  const prefixMatch = recommendationText.match(
+    /(?:cambiar|reemplazar|sustituir|replace|swap)\s+[^.;,\n]{2,55}?\s+(?:por|with|for)\s+(?:un[ao]?\s+|el\s+|la\s+)?/i
+  );
+  if (!prefixMatch || prefixMatch.index === undefined) return null;
+
+  const rest = recommendationText.slice(prefixMatch.index + prefixMatch[0].length);
+  const nameMatch = rest.match(
+    /^([A-Z][A-Za-z'’]+(?:\s+(?:of|the|and|de|del|la|el|[A-Z][A-Za-z'’]+)){0,4})(?:\s*\(([^)]{1,60})\))?/
+  );
+  if (!nameMatch) return null;
+
+  const candidate = nameMatch[1].trim();
+  const paren = (nameMatch[2] ?? '').toLowerCase();
+  if (!candidate || candidate.length < 3) return null;
+  if (before && candidate.toLowerCase() === before.name.trim().toLowerCase()) return null;
+  // Avoid matching generic phrases like "Un anillo raro" or "Nueva pieza"
+  if (
+    /^(?:un|una|el|la|este|esta|raro|rara|rare|nuevo|nueva|mejora|upgrade|objeto|pieza|item)\b/i.test(
+      candidate
+    )
+  ) {
+    return null;
+  }
+
+  let newRarity: 'rare' | 'unique' | 'magic' =
+    before?.rarity === 'unique' ? 'rare' : before?.rarity === 'magic' ? 'magic' : 'rare';
+  if (/\b(?:unique|[úu]nico|[úu]nica)\b/i.test(paren)) newRarity = 'unique';
+  else if (/\b(?:magic|m[áa]gico|m[áa]gica)\b/i.test(paren)) newRarity = 'magic';
+  else if (/\b(?:rare|raro|rara)\b/i.test(paren)) newRarity = 'rare';
+
+  return { newName: candidate, newRarity };
+}
+
 function applyEquipmentDiff(
   equipment: Record<EquipmentSlot, EquippedItem | null>,
   diff: AiEquipmentDiff
@@ -165,20 +232,37 @@ function applyEquipmentDiff(
   const before = equipment[diff.slot]
     ? (JSON.parse(JSON.stringify(equipment[diff.slot])) as EquippedItem)
     : null;
+  if (before) sanitizeItemMods(before);
 
-  const after: EquippedItem = before
-    ? (JSON.parse(JSON.stringify(before)) as EquippedItem)
-    : {
-        id: `proposed-${diff.slot}-${Date.now()}`,
-        name: diff.newName ?? `Proposed ${diff.slot}`,
-        baseType: diff.newBaseType ?? diff.newName ?? 'Rare Item',
-        rarity: diff.newRarity ?? 'rare',
-        ilvl: diff.newIlvl ?? 82,
-        slot: diff.slot,
-        implicits: [],
-        prefixes: [],
-        suffixes: [],
-      };
+  const isFullItemReplacement = Boolean(
+    before &&
+      ((diff.newName?.trim() &&
+        diff.newName.trim().toLowerCase() !== before.name.trim().toLowerCase()) ||
+        (diff.newRarity && diff.newRarity !== before.rarity) ||
+        (diff.action === 'replace' &&
+          diff.newBaseType?.trim() &&
+          diff.newBaseType.trim().toLowerCase() !== before.baseType.trim().toLowerCase()))
+  );
+
+  const after: EquippedItem =
+    before && !isFullItemReplacement
+      ? (JSON.parse(JSON.stringify(before)) as EquippedItem)
+      : {
+          id: `proposed-${diff.slot}-${Date.now()}`,
+          name: diff.newName?.trim() || before?.name || `Proposed ${diff.slot}`,
+          baseType:
+            diff.newBaseType?.trim() ||
+            (isFullItemReplacement ? DEFAULT_BASE_BY_SLOT[diff.slot] : before?.baseType) ||
+            DEFAULT_BASE_BY_SLOT[diff.slot],
+          rarity: diff.newRarity ?? 'rare',
+          ilvl: diff.newIlvl ?? Math.max(before?.ilvl ?? 82, 82),
+          slot: diff.slot,
+          implicits: [],
+          prefixes: [],
+          suffixes: [],
+        };
+
+  sanitizeItemMods(after);
 
   if (diff.newName?.trim()) after.name = diff.newName.trim();
   if (diff.newBaseType?.trim()) after.baseType = diff.newBaseType.trim();
@@ -188,7 +272,11 @@ function applyEquipmentDiff(
   }
 
   const removedPrefixes: string[] = [];
-  if (diff.removePrefixes.length > 0) {
+  if (isFullItemReplacement && before && diff.removePrefixes.length === 0) {
+    for (const m of before.prefixes.slice(0, 3)) {
+      if (isValidModText(m.text)) removedPrefixes.push(m.text);
+    }
+  } else if (diff.removePrefixes.length > 0) {
     after.prefixes = after.prefixes.filter((mod) => {
       const shouldRemove = diff.removePrefixes.some((needle) =>
         modMatchesRemoval(mod.text, needle)
@@ -209,7 +297,11 @@ function applyEquipmentDiff(
   });
 
   const removedSuffixes: string[] = [];
-  if (diff.removeSuffixes.length > 0) {
+  if (isFullItemReplacement && before && diff.removeSuffixes.length === 0) {
+    for (const m of before.suffixes.slice(0, 3)) {
+      if (isValidModText(m.text)) removedSuffixes.push(m.text);
+    }
+  } else if (diff.removeSuffixes.length > 0) {
     after.suffixes = after.suffixes.filter((mod) => {
       const shouldRemove = diff.removeSuffixes.some((needle) =>
         modMatchesRemoval(mod.text, needle)
@@ -557,19 +649,56 @@ export function buildEnrichedProposedItemDiff(params: {
   } = params;
 
   const before = baseDiff?.before ?? currentItem;
+  if (before) sanitizeItemMods(before);
   const sourceAfter = baseDiff?.after ?? currentItem;
   if (!sourceAfter) {
     return baseDiff;
   }
 
-  const after: EquippedItem = JSON.parse(JSON.stringify(sourceAfter)) as EquippedItem;
-  const removedPrefixes = [...(baseDiff?.removedPrefixes ?? [])];
-  const addedPrefixes = [...(baseDiff?.addedPrefixes ?? [])];
-  const removedSuffixes = [...(baseDiff?.removedSuffixes ?? [])];
-  const addedSuffixes = [...(baseDiff?.addedSuffixes ?? [])];
+  let after: EquippedItem = JSON.parse(JSON.stringify(sourceAfter)) as EquippedItem;
+  sanitizeItemMods(after);
+
+  const removedPrefixes = [...(baseDiff?.removedPrefixes ?? [])].filter(isValidModText);
+  const addedPrefixes = [...(baseDiff?.addedPrefixes ?? [])].filter(isValidModText);
+  const removedSuffixes = [...(baseDiff?.removedSuffixes ?? [])].filter(isValidModText);
+  const addedSuffixes = [...(baseDiff?.addedSuffixes ?? [])].filter(isValidModText);
   const removedRunes = [...(baseDiff?.removedRunes ?? [])];
   const addedRunes = [...(baseDiff?.addedRunes ?? [])];
 
+  // Detect full item replacement in text (e.g. "Cambiar Coward's Legacy por Belt of the Arctic (rare, ...)")
+  const textReplacement =
+    !baseDiff || (before && after.name.trim().toLowerCase() === before.name.trim().toLowerCase())
+      ? extractFullReplacementFromText(before, recommendationText)
+      : null;
+
+  if (textReplacement) {
+    after = {
+      id: `proposed-${slot}-${Date.now()}`,
+      name: textReplacement.newName,
+      baseType: DEFAULT_BASE_BY_SLOT[slot],
+      rarity: textReplacement.newRarity,
+      ilvl: Math.max(before?.ilvl ?? 82, 82),
+      slot,
+      implicits: [],
+      prefixes: [],
+      suffixes: [],
+      runes: [],
+    };
+    if (before && addedPrefixes.length === 0 && addedSuffixes.length === 0) {
+      // Mark old item's clean mods as replaced when showing a full swap
+      for (const m of before.prefixes.slice(0, 3)) {
+        if (!removedPrefixes.includes(m.text)) removedPrefixes.push(m.text);
+      }
+      for (const m of before.suffixes.slice(0, 3)) {
+        if (!removedSuffixes.includes(m.text)) removedSuffixes.push(m.text);
+      }
+    }
+  }
+
+  const isFullSwap = Boolean(
+    textReplacement ||
+      (before && after.name.trim().toLowerCase() !== before.name.trim().toLowerCase())
+  );
   const isUnique = after.rarity === 'unique';
 
   // If the recommendation text mentions a higher iLvl (non-unique), reflect it on the new item.
@@ -584,11 +713,11 @@ export function buildEnrichedProposedItemDiff(params: {
   }
 
   // Only infer mod changes on non-uniques if the structured diff didn't already supply concrete adds/removes
+  // (on full swaps, still infer from text if no new mods were provided even when old mods are marked removed).
   const hasExplicitModDiff =
     addedPrefixes.length > 0 ||
-    removedPrefixes.length > 0 ||
     addedSuffixes.length > 0 ||
-    removedSuffixes.length > 0;
+    (!isFullSwap && (removedPrefixes.length > 0 || removedSuffixes.length > 0));
 
   if (!isUnique && !hasExplicitModDiff && recommendationText.trim().length > 0) {
     for (const rule of TEXT_UPGRADE_RULES) {
