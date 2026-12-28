@@ -13,6 +13,7 @@ import {
 import { isTwoHandedWeapon } from '../optimizer/buildAnalyzer';
 import {
   computeBuildConstraints,
+  getBasicOrWeaponInnateInfo,
   isSpiritGemName,
   parseAttributeDeltaFromText,
   parseFlatSpiritFromText,
@@ -485,8 +486,36 @@ export function validateAiReport(
     }
   );
 
-  // 3. Validate gem/support recommendations (filter fake resistance support gems, flag duplicates)
+  // 3. Validate gem/support recommendations (filter fake resistance support gems, invalid triggers,
+  //    impossible removals of basic/weapon-innate skills, duplicate Meta-gem cards, and enforce Spirit budget)
   const gemsRecommendations: AiRecommendation[] = [];
+  const seenAddedMetaGems = new Set<string>();
+  const SPIRIT_CANDIDATES = [
+    'cast on critical',
+    'cast on elemental ailment',
+    'cast on block',
+    'cast on dodge',
+    'cast on charm use',
+    'cast on melee kill',
+    'cast on melee stun',
+    'cast on minion death',
+    'curse on block',
+    'herald of ice',
+    'herald of thunder',
+    'herald of ash',
+    'ghost dance',
+    'charge infusion',
+    'archmage',
+    'blasphemy',
+    'blink',
+    'arctic armour',
+    'combat frenzy',
+    'berserk',
+  ];
+
+  const activeSpiritNamesLower = constraints.spirit.spiritSkills.map((s) =>
+    s.name.trim().toLowerCase()
+  );
 
   for (const rec of report.gemsRecommendations) {
     const combinedText = `${rec.title} ${rec.recommendedChange}`;
@@ -502,12 +531,77 @@ export function validateAiReport(
 
     const warnings: string[] = [];
     const recTextLower = combinedText.toLowerCase();
+    const recTitleLower = rec.title.toLowerCase();
 
-    // Check item-granted / innate skills: cannot remove without also replacing the granting item
-    const proposesRemoving =
+    // Check basic weapon attacks & weapon/shield/dual-wield innate skills (0 Spirit, CANNOT be removed/replaced!)
+    const triesToRemoveProtected =
       /\b(quit(?:a|ar)|retir(?:a|ar)|elimin(?:a|ar)|desactiv(?:a|ar)|sustituy(?:e|r)|reemplaz(?:a|ar)|remove|drop|disable|replace)\b/i.test(
         combinedText
       );
+    let filteredBasicRemoval = false;
+    for (const basic of constraints.basicOrInnateSkills) {
+      const bLower = basic.skillName.trim().toLowerCase();
+      if (!bLower) continue;
+      const escBasic = escapeRegExp(bLower);
+      const targetsBasicForRemoval = new RegExp(
+        `\\b(quit(?:a|ar)|retir(?:a|ar)|elimin(?:a|ar)|desactiv(?:a|ar)|sustituy(?:e|r)|reemplaz(?:a|ar)|remove|drop|disable|replace)\\b[^.;,\\n]{0,30}\\b${escBasic}\\b`,
+        'i'
+      ).test(combinedText);
+      const titleRemovesBasic =
+        recTitleLower.includes(bLower) &&
+        /\b(quit(?:a|ar)|retir(?:a|ar)|elimin(?:a|ar)|reemplaz(?:a|ar)|sustituy(?:e|r)|remove|replace)\b/i.test(
+          rec.title
+        );
+      if (targetsBasicForRemoval || titleRemovesBasic) {
+        // Impossible PoE2 action: cannot remove/replace Sword Slash, Parry, Raise Shield, etc.
+        filteredCount += 1;
+        filteredBasicRemoval = true;
+        break;
+      }
+      if (
+        (rec.target?.toLowerCase().includes(bLower) || recTextLower.includes(bLower)) &&
+        /\b(?:consume|reserva|gasta)\s+[^.;,\n]{0,20}(?:esp[íi]ritu|spirit)\b/i.test(
+          `${rec.currentIssue} ${rec.expectedImpact}`
+        )
+      ) {
+        warnings.push(
+          `"${basic.skillName}" es ${basic.reason}: no consume ni libera Spirit.`
+        );
+      }
+    }
+    if (filteredBasicRemoval) continue;
+
+    // Also guard `rec.target` directly even if basic skill wasn't in `build.skills`
+    if (triesToRemoveProtected && rec.target) {
+      const targetBasic = getBasicOrWeaponInnateInfo(rec.target);
+      if (
+        targetBasic &&
+        /\b(quit(?:a|ar)|retir(?:a|ar)|elimin(?:a|ar)|reemplaz(?:a|ar)|sustituy(?:e|r)|remove|replace)\b/i.test(
+          rec.title
+        )
+      ) {
+        filteredCount += 1;
+        continue;
+      }
+    }
+
+    // Deduplicate cards that propose introducing the SAME Meta/trigger gem twice (e.g. two "Cast on Melee Kill" cards)
+    const introducedMetaGem = SPIRIT_CANDIDATES.find(
+      (g) =>
+        (g.startsWith('cast on ') || g === 'curse on block') &&
+        recTitleLower.includes(g) &&
+        !equippedSkillNamesLower.has(g)
+    );
+    if (introducedMetaGem) {
+      if (seenAddedMetaGems.has(introducedMetaGem)) {
+        filteredCount += 1;
+        continue;
+      }
+      seenAddedMetaGems.add(introducedMetaGem);
+    }
+
+    // Check item-granted / innate skills: cannot remove without also replacing the granting item
+    const proposesRemoving = triesToRemoveProtected;
     for (const granted of constraints.itemGrantedSkills) {
       const skillLower = granted.skillName.trim().toLowerCase();
       if (!skillLower || !recTextLower.includes(skillLower)) continue;
@@ -527,41 +621,29 @@ export function validateAiReport(
       }
     }
 
-    // Check Spirit budget when suggesting adding a new Spirit / Meta gem
+    // Check Spirit budget when suggesting adding a new Spirit / Meta gem.
+    // IMPORTANT: only count as "freeing Spirit" if it explicitly removes an ACTIVE Spirit gem
+    // (NOT "Reemplazar Sword Slash por Cast on Critical"!) or explicitly adds +X Spirit.
     const proposesAddingNewGem =
-      /\b(añad(?:e|ir)|agreg(?:a|ar)|equip(?:a|ar)|coloc(?:a|ar)|pon(?:er)?|add|use)\b/i.test(
+      /\b(añad(?:e|ir)|agreg(?:a|ar)|equip(?:a|ar)|coloc(?:a|ar)|pon(?:er)?|insert(?:a|ar)|reemplaz(?:a|ar)|sustituy(?:e|r)|add|use|replace)\b/i.test(
         combinedText
       );
-    const mentionsFreeingSpirit =
-      /\b(libera(?:r)?|quit(?:a|ar)|retir(?:a|ar)|desactiv(?:a|ar)|reemplaz(?:a|ar)|sustituy(?:e|r)|swap|free|remove|replace)\b[^.;,\n]{0,45}\b(?:spirit|esp[íi]ritu|herald|ghost dance|charge infusion|cast on|aura|buff)\b/i.test(
-        combinedText
-      ) || /\+\s*\d+\s*(?:to\s+|de\s+)?(?:spirit|esp[íi]ritu)\b/i.test(combinedText);
+    const removesActiveSpiritGem = activeSpiritNamesLower.some((sName) =>
+      new RegExp(
+        `\\b(libera(?:r)?|quit(?:a|ar)|retir(?:a|ar)|elimin(?:a|ar)|desactiv(?:a|ar)|reemplaz(?:a|ar)|sustituy(?:e|r)|swap|free|remove|replace)\\b[^.;,\\n]{0,30}\\b${escapeRegExp(
+          sName
+        )}\\b`,
+        'i'
+      ).test(combinedText)
+    );
+    const addsFlatSpirit = /\+\s*\d+\s*(?:to\s+|de\s+)?(?:spirit|esp[íi]ritu)\b/i.test(
+      combinedText
+    );
     const spiritTight =
       constraints.spirit.unreserved !== null
         ? constraints.spirit.unreserved <= 15
         : constraints.spirit.spiritSkills.length >= 2;
-    if (proposesAddingNewGem && spiritTight && !mentionsFreeingSpirit) {
-      const SPIRIT_CANDIDATES = [
-        'cast on critical',
-        'cast on elemental ailment',
-        'cast on block',
-        'cast on dodge',
-        'cast on charm use',
-        'cast on melee kill',
-        'cast on melee stun',
-        'cast on minion death',
-        'herald of ice',
-        'herald of thunder',
-        'herald of ash',
-        'ghost dance',
-        'charge infusion',
-        'archmage',
-        'blasphemy',
-        'blink',
-        'arctic armour',
-        'combat frenzy',
-        'berserk',
-      ];
+    if (proposesAddingNewGem && spiritTight && !removesActiveSpiritGem && !addsFlatSpirit) {
       const addedSpiritGem = SPIRIT_CANDIDATES.find(
         (g) =>
           recTextLower.includes(g) &&
@@ -569,13 +651,15 @@ export function validateAiReport(
           isSpiritGemName(g)
       );
       if (addedSpiritGem) {
-        const displayGemName = addedSpiritGem.replace(/\b[a-z]/g, (ch) => ch.toUpperCase()).replace(/\b(On|Of|The)\b/g, (w) => w.toLowerCase());
+        const displayGemName = addedSpiritGem
+          .replace(/\b[a-z]/g, (ch) => ch.toUpperCase())
+          .replace(/\b(On|Of|The)\b/g, (w) => w.toLowerCase());
         const marginText =
           constraints.spirit.unreserved !== null
             ? `tienes ${constraints.spirit.unreserved} libre de ${constraints.spirit.total} Spirit`
             : `tienes ${constraints.spirit.spiritSkills.length} gemas de Spirit activas (~${constraints.spirit.total} total sin reserva exportada)`;
         warnings.push(
-          `Presupuesto de Spirit ajustado: ${marginText}. Para usar "${displayGemName}", libera Spirit quitando otra gema de reserva o añade +Spirit en equipo.`
+          `Presupuesto de Spirit ajustado: ${marginText}. Para usar "${displayGemName}", libera Spirit quitando una gema de reserva real (${constraints.spirit.spiritSkills.map((s) => s.name).join(', ') || 'aura/herald'}) o añade +Spirit en equipo.`
         );
       }
     }
@@ -700,7 +784,10 @@ export function validateAiReport(
       return true;
     }).map((sc) => ({
       ...sc,
-      addSupports: sc.addSupports.filter((s) => !hasInvalidTriggerGem(s)),
+      // Never allow Meta-gems / Spirit gems (e.g. Cast on Critical) to be attached as support gems!
+      addSupports: sc.addSupports.filter(
+        (s) => !hasInvalidTriggerGem(s) && !isSpiritGemName(s)
+      ),
       removeSupports: sc.removeSupports.filter((s) => !hasInvalidTriggerGem(s)),
       reason: sc.reason ? sanitizeInvalidPoE2GemMentions(sc.reason).text : sc.reason,
     }));

@@ -8,6 +8,7 @@ import type { EquippedItem } from '../../types/item';
 import { resolveGemIcon } from '../gems/gemIcons';
 import type { PassiveTreeData } from '../passive-tree/treeData';
 import { getEquipmentForWeaponSet } from '../stats/statsCalculator';
+import rawGemMetadata from '../../../data/poe2-gem-metadata.json';
 
 export interface SpiritGearContributor {
   slot: EquipmentSlot | 'jewel';
@@ -55,10 +56,74 @@ export interface ItemGrantedSkillInfo {
   detectionSource: 'pob2' | 'mod_text' | 'inferred';
 }
 
+export interface BasicOrInnateSkillInfo {
+  skillName: string;
+  kind: 'basic_attack' | 'weapon_innate';
+  reason: string;
+}
+
 export interface BuildConstraintsSummary {
   spirit: SpiritBudgetSummary;
   attributes: AttributeBudgetSummary;
   itemGrantedSkills: ItemGrantedSkillInfo[];
+  basicOrInnateSkills: BasicOrInnateSkillInfo[];
+}
+
+const GEM_META_SKILLS = (rawGemMetadata as { skills: Record<string, string> }).skills;
+
+const EXTRA_BASIC_ATTACK_NAMES = new Set([
+  'default attack',
+  'basic attack',
+  'unarmed strike',
+  'dagger slash',
+  'claw strike',
+]);
+
+const WEAPON_INNATE_SKILL_IDS = new Set([
+  'Metadata/Items/Gem/SkillGemParry',
+  'Metadata/Items/Gem/SkillGemShieldBlock',
+]);
+
+/**
+ * Returns info if a skill is a PoE2 default basic weapon attack (0 Spirit, cannot be removed)
+ * or an innate weapon/shield/buckler/dual-wield defensive skill (e.g. Parry, Raise Shield).
+ */
+export function getBasicOrWeaponInnateInfo(name: string): BasicOrInnateSkillInfo | null {
+  const cleaned = name.trim();
+  const lower = cleaned.toLowerCase();
+  if (!lower) return null;
+
+  const metaId = GEM_META_SKILLS[lower];
+  if (metaId && /SkillGemPlayerDefault/i.test(metaId)) {
+    return {
+      skillName: cleaned,
+      kind: 'basic_attack',
+      reason: 'ataque básico de arma (0 Spirit, no se puede quitar)',
+    };
+  }
+  if (EXTRA_BASIC_ATTACK_NAMES.has(lower)) {
+    return {
+      skillName: cleaned,
+      kind: 'basic_attack',
+      reason: 'ataque básico de arma (0 Spirit, no se puede quitar)',
+    };
+  }
+  if (
+    (metaId && WEAPON_INNATE_SKILL_IDS.has(metaId)) ||
+    lower === 'parry' ||
+    lower === 'raise shield'
+  ) {
+    return {
+      skillName: cleaned,
+      kind: 'weapon_innate',
+      reason: 'habilidad innata de arma/escudo/dual-wield (0 Spirit, no se puede quitar sin cambiar el equipo)',
+    };
+  }
+  return null;
+}
+
+export function isBasicOrWeaponInnateSkill(name: string): boolean {
+  return getBasicOrWeaponInnateInfo(name) !== null;
 }
 
 const GENERIC_ITEM_WORDS = new Set([
@@ -107,6 +172,7 @@ const GENERIC_ITEM_WORDS = new Set([
 export function isSpiritGemName(name: string): boolean {
   const cleaned = name.trim();
   if (!cleaned) return false;
+  if (isBasicOrWeaponInnateSkill(cleaned)) return false;
   if (resolveGemIcon(cleaned)?.kind === 'spirit') return true;
   return /^(?:cast\s+on\s+|curse\s+on\s+|herald\s+of\s+|blasphemy\b|archmage\b|ghost\s+dance\b|charge\s+infusion\b|blink\b|arctic\s+armour\b|combat\s+frenzy\b|berserk\b|attrition\b|barkskin\b)/i.test(
     cleaned
@@ -371,6 +437,13 @@ export function computeBuildConstraints(
     }
   }
 
+  // 2b. Basic weapon attacks & innate weapon/dual-wield/shield skills (0 Spirit, cannot be removed)
+  const basicOrInnateSkills: BasicOrInnateSkillInfo[] = [];
+  for (const skill of build.skills) {
+    const info = getBasicOrWeaponInnateInfo(skill.name);
+    if (info) basicOrInnateSkills.push(info);
+  }
+
   // 3. Spirit budget summary
   const pobSpiritTotal = readExtendedStat(ext, ['Spirit', 'TotalSpirit']);
   const pobSpiritUnreserved = readExtendedStat(ext, [
@@ -464,6 +537,7 @@ export function computeBuildConstraints(
       bySlot,
     },
     itemGrantedSkills,
+    basicOrInnateSkills,
   };
 }
 
@@ -510,12 +584,20 @@ export function formatConstraintsForPrompt(c: BuildConstraintsSummary): string {
           .join(', ')
       : 'ninguna detectada';
 
+  const basicInnateText =
+    c.basicOrInnateSkills.length > 0
+      ? c.basicOrInnateSkills
+          .map((b) => `${b.skillName} (${b.reason})`)
+          .join(', ')
+      : 'ninguna detectada';
+
   return [
     spiritLine,
     `- Gemas de Spirit activas: ${spiritSkillsText}`,
     `- Fuentes de +Spirit en equipo/joyas: ${spiritGearText}`,
     attrLine,
     `- Aporte de atributos por pieza: ${attrBySlotText || 'ninguno detectado'}`,
+    `- Ataques básicos / innatas de arma (0 Spirit, PROHIBIDO quitar o reemplazar): ${basicInnateText}`,
     `- Habilidades innatas otorgadas por equipo (NO quitar sin sustituir esa pieza): ${grantedText}`,
   ].join('\n');
 }

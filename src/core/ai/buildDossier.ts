@@ -23,6 +23,7 @@ import type { ItemRarity } from '../../types/item';
 import {
   computeBuildConstraints,
   formatConstraintsForPrompt,
+  getBasicOrWeaponInnateInfo,
   isSpiritGemName,
 } from '../optimizer/buildConstraints';
 import type { PassiveTreeData } from '../passive-tree/treeData';
@@ -51,8 +52,10 @@ REGLAS ANTI-ALUCINACIÓN:
 - PRESUPUESTO DE ESPÍRITU ("constraints.spirit"):
   * Si "unreserved" es bajo/0 (o ya hay varias gemas de Spirit activas y no hay margen confirmado), PROHIBIDO recomendar añadir otra gema de Spirit / Meta-gem (Cast on Critical, Cast on Elemental Ailment, Herald, Ghost Dance, Charge Infusion, Archmage, Blasphemy, Blink, etc.) sin quitar otra gema de Spirit o añadir +Spirit en equipo/árbol.
   * Si una pieza del equipo aporta "+Spirit" ("constraints.spirit.gearContributors"), NO la reemplaces sin compensar ese Spirit en otra pieza o ajustar gemas de Spirit.
-- HABILIDADES INNATAS DE EQUIPO ("constraints.itemGrantedSkills"):
+- HABILIDADES BÁSICAS, INNATAS DE ARMA Y DE EQUIPO ("constraints.basicOrInnateSkills" y "constraints.itemGrantedSkills"):
+  * Los ataques básicos de arma (Sword Slash, Bow Shot, Mace Strike, Quarterstaff Strike, etc.) y las habilidades innatas de escudo/dual-wield (Parry, Raise Shield) consumen 0 Spirit y NO se pueden quitar ni reemplazar.
   * Si una habilidad tiene "grantedBy" (viene otorgada por un amuleto, arma u otra pieza equipada), PROHIBIDO recomendar quitarla, desactivarla o sustituirla sin recomendar explícitamente reemplazar TAMBIÉN esa pieza exacta de equipo.
+  * Las Meta-gems (Cast on Critical, Cast on Melee Kill, Cast on Elemental Ailment) son habilidades de Spirit independientes: NUNCA las pongas en "addSupports" de otra habilidad ni repitas la misma Meta-gem en dos tarjetas distintas.
 - REQUISITOS DE ATRIBUTOS STR / DEX / INT ("constraints.attributes"):
   * Comprueba siempre los atributos actuales, los requisitos ("reqStr/reqDex/reqInt") y el aporte de cada pieza ("bySlot") antes de sugerir cambios. Si al reemplazar una pieza o nodo se pierde Fuerza, Destreza o Inteligencia con poco margen, indica cómo compensarlo en otra pieza o nodos de atributo del árbol para no romper requisitos de equipo/gemas.
 - Si recomiendas CRAFTEAR una mejora, usa mecánicas REALES y NOMBRES EXACTOS de PoE2 1.0 (nunca digas solo "Essence", "Omen" o "Catalyst"):
@@ -257,12 +260,14 @@ export function buildAiAnalysisPrompt(
     },
     skills: build.skills.map((s) => {
       const granted = grantedBySkillName.get(s.name.trim().toLowerCase());
-      const spiritGem = s.isSpiritSkill || isSpiritGemName(s.name);
+      const basicInfo = getBasicOrWeaponInnateInfo(s.name);
+      const spiritGem = !basicInfo && (s.isSpiritSkill || isSpiritGemName(s.name));
       return {
         name: s.name,
         lv: s.level,
         quality: s.quality ?? null,
         ...(spiritGem ? { spiritGem: true } : {}),
+        ...(basicInfo ? { innateZeroSpirit: true, cannotRemove: true } : {}),
         ...(granted ? { grantedBy: `${granted.slot}:${granted.itemName}` } : {}),
         equipped: s.supports,
       };
@@ -634,8 +639,10 @@ export function buildAiChatSystemPrompt(
   const skillLines = build.skills
     .map((s) => {
       const granted = grantedBySkillName.get(s.name.trim().toLowerCase());
+      const basicInfo = getBasicOrWeaponInnateInfo(s.name);
       const tags: string[] = [];
-      if (s.isSpiritSkill || isSpiritGemName(s.name)) tags.push('SPIRIT');
+      if (basicInfo) tags.push('BÁSICA/INNATA 0 Spirit · NO QUITAR');
+      else if (s.isSpiritSkill || isSpiritGemName(s.name)) tags.push('SPIRIT');
       if (granted) tags.push(`INNATA de ${granted.slot}:${granted.itemName}`);
       return `- ${s.name} Lv${s.level}${s.quality !== undefined ? ` Q${s.quality}%` : ' (calidad no reg.)'}${tags.length ? ` [${tags.join(' | ')}]` : ''}: [${s.supports.join(', ')}]`;
     })

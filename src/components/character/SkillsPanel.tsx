@@ -5,7 +5,11 @@ import {
   PassiveTreePreview,
 } from '@/components/passive-tree/PassiveTreePreview';
 import { estimateSkillDpsMap } from '@/core/optimizer/dpsEstimator';
-import { computeBuildConstraints, isSpiritGemName } from '@/core/optimizer/buildConstraints';
+import {
+  computeBuildConstraints,
+  getBasicOrWeaponInnateInfo,
+  isSpiritGemName,
+} from '@/core/optimizer/buildConstraints';
 import { exportBuildToPoB2Xml } from '@/core/pob2/pob2XmlExporter';
 import { useBuildStore } from '@/store/useBuildStore';
 import type { CharacterBuild } from '@/types';
@@ -129,7 +133,8 @@ export function SkillsPanel({
             {uniqueSkills.map((skill, idx) => {
               const dpsEntry = skillDpsMap[skill.name];
               const grantedInfo = grantedBySkillLower.get(skill.name.trim().toLowerCase());
-              const isSpirit = skill.isSpiritSkill || isSpiritGemName(skill.name);
+              const basicInfo = getBasicOrWeaponInnateInfo(skill.name);
+              const isSpirit = !basicInfo && (skill.isSpiritSkill || isSpiritGemName(skill.name));
               return (
                 <div
                   key={`${skill.name}-${idx}`}
@@ -152,8 +157,16 @@ export function SkillsPanel({
                             </span>
                           )}
                         </div>
-                        {(isSpirit || grantedInfo) && (
+                        {(isSpirit || grantedInfo || basicInfo) && (
                           <div className="mt-1 flex flex-wrap items-center gap-1">
+                            {basicInfo && (
+                              <span
+                                title={basicInfo.reason}
+                                className="inline-flex items-center rounded border border-zinc-600/50 bg-zinc-800/80 px-1.5 py-px text-[9px] font-medium text-zinc-300"
+                              >
+                                {basicInfo.kind === 'basic_attack' ? 'Básica · 0 Spirit' : 'Innata arma · 0 Spirit'}
+                              </span>
+                            )}
                             {isSpirit && (
                               <span className="inline-flex items-center rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-px text-[9px] font-medium uppercase tracking-wide text-cyan-200">
                                 Spirit

@@ -2011,9 +2011,11 @@ export function AiAnalysisPanel({
                           : 'Sin gemas de Spirit detectadas'
                       }
                       className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono ${
-                        buildConstraints.spirit.unreserved !== null && buildConstraints.spirit.unreserved <= 15
-                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                          : 'border-cyan-500/35 bg-cyan-500/10 text-cyan-200'
+                        buildConstraints.spirit.unreserved !== null && buildConstraints.spirit.unreserved < 0
+                          ? 'border-red-500/45 bg-red-500/15 text-red-200'
+                          : buildConstraints.spirit.unreserved !== null && buildConstraints.spirit.unreserved <= 15
+                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                            : 'border-cyan-500/35 bg-cyan-500/10 text-cyan-200'
                       }`}
                     >
                       Spirit:{' '}
