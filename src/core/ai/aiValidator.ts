@@ -43,6 +43,29 @@ const FAKE_SUPPORT_GEM_PATTERNS: RegExp[] = [
   /["'«`](?:chaos|fire|cold|lightning|elemental)\s+resistance["'»`]/i,
 ];
 
+const INVALID_TRIGGER_GEM_WARNINGS: Array<{ pattern: RegExp; badName: string; hint: string }> = [
+  {
+    pattern: /\bcast\s+on\s+damage\b/i,
+    badName: 'Cast on Damage',
+    hint: 'Cast on Elemental Ailment o Cast on Critical',
+  },
+  {
+    pattern: /\bcast\s+when\s+damage\s+taken\b|\bcwdt?\b/i,
+    badName: 'Cast when Damage Taken',
+    hint: 'Cast on Block / Cast on Charm Use / Cast on Dodge',
+  },
+  {
+    pattern: /\bcast\s+on\s+hit\b/i,
+    badName: 'Cast on Hit',
+    hint: 'Cast on Critical o Cast on Elemental Ailment',
+  },
+  {
+    pattern: /\bcast\s+on\s+(?:freeze|shock|ignite)\b/i,
+    badName: 'Cast on Freeze/Shock/Ignite',
+    hint: 'Cast on Elemental Ailment',
+  },
+];
+
 const ADD_ACTION_PATTERN =
   /\b(añad(?:e|ir)|agreg(?:a|ar)|equip(?:a|ar)|incluy(?:e|e|r)|incorpor(?:a|ar)|pon(?:er)?|enlaz(?:a|ar)|add|slot|link)\b/i;
 
@@ -339,6 +362,13 @@ export function validateAiReport(
     }
 
     const warnings: string[] = [];
+    for (const rule of INVALID_TRIGGER_GEM_WARNINGS) {
+      if (rule.pattern.test(combinedText)) {
+        warnings.push(
+          `"${rule.badName}" no existe en PoE2. Usa el nombre real: ${rule.hint}.`
+        );
+      }
+    }
     const matchedSkill = build.skills.find((s) => {
       const targetLower = (rec.target ?? '').toLowerCase();
       const titleLower = rec.title.toLowerCase();

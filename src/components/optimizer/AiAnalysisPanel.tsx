@@ -661,8 +661,8 @@ function extractProposedNewSkillVisual(
     if (seenSup.has(norm)) return;
     seenSup.add(norm);
     addSupports.push({
-      name: resolved.canonicalName,
-      originalName: resolved.originalName,
+      name: titleCaseGem(resolved.canonicalName),
+      originalName: resolved.originalName ? titleCaseGem(resolved.originalName) : undefined,
     });
   };
 
