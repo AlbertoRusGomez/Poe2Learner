@@ -1,6 +1,15 @@
 import type { CharacterBuild, EquipmentSlot } from '@/types/build';
 import type { EquippedItem } from '@/types/item';
+import rawGemMetadata from '../../../data/poe2-gem-metadata.json';
+import { resolveRealPoE2SupportGem } from '../gems/gemIcons';
 import type { PassiveTreeData } from '../passive-tree/treeData';
+
+interface GemMetadataCatalog {
+  skills: Record<string, string>;
+  supports: Record<string, string>;
+}
+
+const GEM_METADATA = rawGemMetadata as GemMetadataCatalog;
 
 interface Poe2ExportInventorySlot {
   inventory_id: string;
@@ -46,96 +55,87 @@ const SLOT_TO_INVENTORY_ID: Record<EquipmentSlot, string> = {
 };
 
 /**
- * UI / PoB2 gem base names whose internal GGG metadata IDs differ in PoE2 `.build` files.
- */
-const SUPPORT_METADATA_ALIASES: Record<string, string> = {
-  magnifiedarea: 'MagnifiedEffect',
-  elementalarmament: 'PrimalArmament',
-  chargeprofusion: 'Profusion',
-  rapidattacks: 'MartialTempo',
-  prolongedduration: 'Persistence',
-  cooldownrecovery: 'Ingenuity',
-  efficiency: 'Inspiration',
-  rapidcasting: 'ArcaneTempo',
-  potentexposure: 'StripAway',
-};
-
-/**
- * Gems verified in native PoE2 `.build` files to use `Metadata/Items/Gem/` (singular)
- * instead of `Metadata/Items/Gems/`.
- */
-const SINGULAR_GEM_METADATA_IDS = new Set<string>([
-  'SkillGemChargeInfusion',
-  'SupportGemTwofold',
-  'SupportGemRageforgedTwo',
-  'SupportGemRakiatasFlow',
-  'SupportGemAncestralCallTwo',
-  'SupportGemTireless',
-  'SupportGemRagingCry',
-  'SupportGemCullingStrikeTwo',
-]);
-
-/**
  * Built-in weapon/shield default skills that are not socketable gems in the in-game Build Planner.
  */
-const AUTO_WEAPON_SKILL_TOKENS = new Set<string>([
-  'SwordSlash',
-  'Parry',
-  'DefaultAttack',
-  'QuarterstaffStrike',
-  'MaceStrike',
-  'BowShot',
-  'CrossbowShot',
-  'UnarmedStrike',
-  'SpearStab',
+const AUTO_WEAPON_SKILL_NAMES = new Set<string>([
+  'sword slash',
+  'parry',
+  'default attack',
+  'quarterstaff strike',
+  'mace strike',
+  'bow shot',
+  'crossbow shot',
+  'unarmed strike',
+  'spear stab',
 ]);
 
-const ROMAN_TIER_TO_WORD: Record<string, string> = {
-  I: '',
-  II: 'Two',
-  III: 'Three',
-  IV: 'Four',
-  V: 'Five',
-  VI: 'Six',
-};
-
-function toPascalToken(name: string): string {
-  return name
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/['’`]/g, '')
-    .split(/[^a-zA-Z0-9]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join('');
+function normalizeGemKey(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-function resolveSupportGemId(rawName: string): string {
-  const cleaned = rawName.trim().replace(/\s+/g, ' ');
-  // Extract optional trailing Roman numeral tier (e.g. "Ice Bite II" -> base="Ice Bite", tier="II")
-  const tierMatch = cleaned.match(/^(.*?)\s+(I|II|III|IV|V|VI)$/i);
-  const baseName = tierMatch ? tierMatch[1].trim() : cleaned;
-  const tierRoman = tierMatch ? tierMatch[2].toUpperCase() : '';
-  const tierWord = tierRoman ? ROMAN_TIER_TO_WORD[tierRoman] ?? '' : '';
-
-  const rawToken = toPascalToken(baseName);
-  const aliasedToken =
-    SUPPORT_METADATA_ALIASES[rawToken.toLowerCase()] ?? rawToken;
-  const fullId = `SupportGem${aliasedToken}${tierWord}`;
-  const prefix = SINGULAR_GEM_METADATA_IDS.has(fullId)
-    ? 'Metadata/Items/Gem'
-    : 'Metadata/Items/Gems';
-
-  return `${prefix}/${fullId}`;
+function stripTierSuffix(normalized: string): string {
+  return normalized.replace(/\s+(?:i|ii|iii|iv|v|vi)$/i, '').trim();
 }
 
-function resolveActiveSkillGemId(rawName: string): { id: string; token: string } {
-  const token = toPascalToken(rawName);
-  const fullId = `SkillGem${token}`;
-  const prefix = SINGULAR_GEM_METADATA_IDS.has(fullId)
-    ? 'Metadata/Items/Gem'
-    : 'Metadata/Items/Gems';
-  return { id: `${prefix}/${fullId}`, token };
+/**
+ * Resolves a PoE2 active skill gem name to its exact authoritative GGG `Metadata/Items/Gem(s)/...` ID
+ * from `data/poe2-gem-metadata.json` (synced from PathOfBuilding-PoE2 `Gems.lua`).
+ * Returns `null` if unknown so we NEVER emit an invalid ID that breaks the in-game Build Planner.
+ */
+function resolveAuthoritativeActiveSkillId(rawName: string): string | null {
+  const norm = normalizeGemKey(rawName);
+  if (!norm || AUTO_WEAPON_SKILL_NAMES.has(norm)) return null;
+
+  const exact = GEM_METADATA.skills[norm];
+  if (exact) return exact;
+
+  // Handle apostrophe variants (e.g. "Assassins Mark" -> "Assassin's Mark")
+  const normNoApos = norm.replace(/['’`]/g, '');
+  for (const [key, id] of Object.entries(GEM_METADATA.skills)) {
+    if (key.replace(/['’`]/g, '') === normNoApos) {
+      return id;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Resolves a PoE2 support gem name to its exact authoritative GGG `Metadata/Items/Gem(s)/...` ID
+ * from `data/poe2-gem-metadata.json` (synced from PathOfBuilding-PoE2 `Gems.lua`).
+ * Returns `null` if unknown so we NEVER emit an invalid ID that breaks the in-game Build Planner.
+ */
+function resolveAuthoritativeSupportId(rawName: string): string | null {
+  const norm = normalizeGemKey(rawName);
+  if (!norm) return null;
+
+  const exact = GEM_METADATA.supports[norm];
+  if (exact) return exact;
+
+  // Try alias resolution (e.g. PoE1/generic names mapped to real PoE2 supports)
+  const aliased = resolveRealPoE2SupportGem(rawName);
+  if (aliased.canonicalName) {
+    const aliasNorm = normalizeGemKey(aliased.canonicalName);
+    if (GEM_METADATA.supports[aliasNorm]) {
+      return GEM_METADATA.supports[aliasNorm];
+    }
+  }
+
+  // Fallback without tier suffix (e.g. "Support Name I" -> "Support Name")
+  const base = stripTierSuffix(norm);
+  if (base && GEM_METADATA.supports[base]) {
+    return GEM_METADATA.supports[base];
+  }
+
+  // Handle apostrophe variants
+  const normNoApos = norm.replace(/['’`]/g, '');
+  for (const [key, id] of Object.entries(GEM_METADATA.supports)) {
+    if (key.replace(/['’`]/g, '') === normNoApos) {
+      return id;
+    }
+  }
+
+  return null;
 }
 
 function cleanModTextForBuildPlanner(rawText: string): string | null {
@@ -245,6 +245,8 @@ function sanitizeBuildName(name: string, suffix?: string): string {
 /**
  * Serializes a `CharacterBuild` into the native PoE2 `.build` JSON format
  * accepted by the in-game Path of Exile 2 Build Planner.
+ * Every skill, support, and passive ID is validated against authoritative GGG catalogs
+ * so the game never rejects the file with "Unrecognised skill" or red `???`.
  */
 export function exportToNativeBuildJson(
   build: CharacterBuild,
@@ -289,15 +291,24 @@ export function exportToNativeBuildJson(
   const skills: Poe2ExportSkill[] = [];
   const seenSkills = new Set<string>();
   for (const skill of build.skills) {
-    const { id, token } = resolveActiveSkillGemId(skill.name);
-    if (!token || seenSkills.has(id)) continue;
-    if (AUTO_WEAPON_SKILL_TOKENS.has(token) && skill.supports.length === 0) continue;
+    const id = resolveAuthoritativeActiveSkillId(skill.name);
+    if (!id) {
+      if (!AUTO_WEAPON_SKILL_NAMES.has(normalizeGemKey(skill.name))) {
+        console.warn(`[BuildExporter] Skipping unrecognised active skill: "${skill.name}"`);
+      }
+      continue;
+    }
+    if (seenSkills.has(id)) continue;
     seenSkills.add(id);
 
     const seenSupports = new Set<string>();
     const support_skills: Array<{ id: string }> = [];
     for (const sup of skill.supports) {
-      const supId = resolveSupportGemId(sup);
+      const supId = resolveAuthoritativeSupportId(sup);
+      if (!supId) {
+        console.warn(`[BuildExporter] Skipping unrecognised support gem: "${sup}"`);
+        continue;
+      }
       if (seenSupports.has(supId)) continue;
       seenSupports.add(supId);
       support_skills.push({ id: supId });
