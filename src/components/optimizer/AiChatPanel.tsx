@@ -400,6 +400,9 @@ export function AiChatPanel({
   const speechRecRef = useRef<{
     stop: () => void;
     abort: () => void;
+    onresult: ((ev: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+    onerror: ((ev: { error: string }) => void) | null;
+    onend: (() => void) | null;
   } | null>(null);
   const speechBaseInputRef = useRef('');
 
@@ -438,6 +441,41 @@ export function AiChatPanel({
       stopMediaResources();
     };
   }, []);
+
+  const cancelVoiceInput = () => {
+    isStoppingVoiceRef.current = true;
+    liveReqIdRef.current += 1;
+    speechBaseInputRef.current = '';
+
+    if (speechRecRef.current) {
+      const rec = speechRecRef.current;
+      speechRecRef.current = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        rec.abort();
+      } catch {
+        // ignore
+      }
+    }
+
+    const recorder = mediaRecorderRef.current;
+    audioChunksRef.current = [];
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      try {
+        recorder.stop();
+      } catch {
+        // ignore
+      }
+    }
+    stopMediaResources();
+    setLivePreviewText('');
+    setIsRecording(false);
+    setIsTranscribing(false);
+  };
 
   const stopVoiceInput = () => {
     isStoppingVoiceRef.current = true;
@@ -519,6 +557,7 @@ export function AiChatPanel({
         setIsRecording(true);
 
         rec.onresult = (event) => {
+          if (isStoppingVoiceRef.current) return;
           let spoken = '';
           for (let i = 0; i < event.results.length; i += 1) {
             spoken += `${event.results[i][0]?.transcript ?? ''} `;
@@ -658,12 +697,15 @@ export function AiChatPanel({
             setInput(base ? `${base} ${cleaned}` : cleaned);
           })
           .catch((err) => {
+            if (finalReqId !== liveReqIdRef.current) return;
             setError(
               err instanceof Error ? err.message : 'No se pudo transcribir el audio.'
             );
           })
           .finally(() => {
-            setIsTranscribing(false);
+            if (finalReqId === liveReqIdRef.current) {
+              setIsTranscribing(false);
+            }
           });
       };
 
@@ -720,6 +762,12 @@ export function AiChatPanel({
       return;
     }
 
+    // Stop listening & discard any pending partial/final transcription so the sent message
+    // does not get re-inserted into the input box after clearing.
+    if (isRecording || isTranscribing || mediaRecorderRef.current || speechRecRef.current) {
+      cancelVoiceInput();
+    }
+
     setError(null);
     const userMsg: AiChatMessage = {
       id: `u-${Date.now()}`,
@@ -730,6 +778,7 @@ export function AiChatPanel({
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     setInput('');
+    setLivePreviewText('');
     setSending(true);
 
     try {
@@ -788,9 +837,7 @@ export function AiChatPanel({
     messages.length > 0 || Boolean(input.trim()) || Boolean(error) || isRecording;
 
   const handleClearChat = () => {
-    if (isRecording) {
-      stopVoiceInput();
-    }
+    cancelVoiceInput();
     setMessages([]);
     setAppliedSummary({});
     setInput('');
