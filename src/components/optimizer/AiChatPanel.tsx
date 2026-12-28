@@ -1,6 +1,16 @@
-import { ArrowRight, Check, Loader2, MessageSquare, PlusCircle, Send, Trash2 } from 'lucide-react';
-import { useState, type KeyboardEvent, type ReactNode } from 'react';
-import { sendAiChatMessage } from '@/core/ai/aiService';
+import {
+  ArrowRight,
+  Check,
+  Loader2,
+  MessageSquare,
+  Mic,
+  PlusCircle,
+  Send,
+  Square,
+  Trash2,
+} from 'lucide-react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { sendAiChatMessage, transcribeAudioForChat } from '@/core/ai/aiService';
 import { buildAiChatSystemPrompt } from '@/core/ai/buildDossier';
 import type {
   ActiveWeaponSet,
@@ -190,6 +200,249 @@ export function AiChatPanel({
   const [error, setError] = useState<string | null>(null);
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [appliedSummary, setAppliedSummary] = useState<Record<string, string>>({});
+
+  // Voice dictation state (MediaRecorder + Groq Whisper in Electron; Web Speech API fallback in browser)
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const speechRecRef = useRef<{
+    stop: () => void;
+    abort: () => void;
+  } | null>(null);
+  const speechBaseInputRef = useRef('');
+
+  const stopMediaResources = () => {
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    setRecordSeconds(0);
+  };
+
+  useEffect(() => {
+    return () => {
+      try {
+        speechRecRef.current?.abort();
+      } catch {
+        // ignore
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      stopMediaResources();
+    };
+  }, []);
+
+  const appendTranscript = (text: string) => {
+    const cleaned = text.trim();
+    if (!cleaned) return;
+    setInput((prev) => {
+      const base = prev.trimEnd();
+      return base ? `${base} ${cleaned}` : cleaned;
+    });
+  };
+
+  const stopVoiceInput = () => {
+    if (speechRecRef.current) {
+      try {
+        speechRecRef.current.stop();
+      } catch {
+        // ignore
+      }
+      speechRecRef.current = null;
+      setIsRecording(false);
+      return;
+    }
+
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+    } else {
+      stopMediaResources();
+      setIsRecording(false);
+    }
+  };
+
+  const startVoiceInput = async () => {
+    if (isRecording) {
+      stopVoiceInput();
+      return;
+    }
+    if (isTranscribing || sending) return;
+    setError(null);
+
+    const isElectron = Boolean(window.poe2Api?.ai?.transcribeAudio);
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        onresult: ((ev: {
+          results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+        }) => void) | null;
+        onerror: ((ev: { error: string }) => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+        abort: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        onresult: ((ev: {
+          results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+        }) => void) | null;
+        onerror: ((ev: { error: string }) => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+        abort: () => void;
+      };
+    };
+
+    // In regular browsers (Chrome/Edge), Web Speech API gives instant live dictation with 0 API calls
+    const SpeechRecCtor = !isElectron
+      ? win.SpeechRecognition ?? win.webkitSpeechRecognition
+      : undefined;
+
+    if (SpeechRecCtor) {
+      try {
+        const rec = new SpeechRecCtor();
+        rec.lang = 'es-ES';
+        rec.interimResults = true;
+        rec.continuous = true;
+        speechBaseInputRef.current = input.trimEnd();
+        speechRecRef.current = rec;
+        setIsRecording(true);
+
+        rec.onresult = (event) => {
+          let spoken = '';
+          for (let i = 0; i < event.results.length; i += 1) {
+            spoken += `${event.results[i][0]?.transcript ?? ''} `;
+          }
+          const cleanSpoken = spoken.trim();
+          const base = speechBaseInputRef.current;
+          setInput(base ? `${base} ${cleanSpoken}` : cleanSpoken);
+        };
+        rec.onerror = (ev) => {
+          if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
+            setError(
+              ev.error === 'not-allowed'
+                ? 'Permiso de micrófono denegado en el navegador.'
+                : `Error de dictado por voz: ${ev.error}`
+            );
+          }
+        };
+        rec.onend = () => {
+          speechRecRef.current = null;
+          setIsRecording(false);
+        };
+        rec.start();
+        return;
+      } catch {
+        speechRecRef.current = null;
+        setIsRecording(false);
+        // Fall through to MediaRecorder + Groq Whisper
+      }
+    }
+
+    // In Electron (and browsers without SpeechRecognition), record audio and transcribe via Groq Whisper
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setError('Tu sistema no expone acceso al micrófono para grabar audio.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+
+      const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      mediaRecorderRef.current = recorder;
+      setRecordSeconds(0);
+      setIsRecording(true);
+
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSeconds((prev) => {
+          const next = prev + 1;
+          if (next >= 60 && mediaRecorderRef.current?.state !== 'inactive') {
+            mediaRecorderRef.current?.stop();
+          }
+          return next;
+        });
+      }, 1000);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const mimeType = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(audioChunksRef.current, { type: mimeType });
+        audioChunksRef.current = [];
+        stopMediaResources();
+        setIsRecording(false);
+
+        if (blob.size < 400) {
+          return;
+        }
+
+        setIsTranscribing(true);
+        void transcribeAudioForChat(blob, 'es')
+          .then((res) => {
+            appendTranscript(res.text);
+          })
+          .catch((err) => {
+            setError(
+              err instanceof Error ? err.message : 'No se pudo transcribir el audio.'
+            );
+          })
+          .finally(() => {
+            setIsTranscribing(false);
+          });
+      };
+
+      recorder.start();
+    } catch (err) {
+      stopMediaResources();
+      setIsRecording(false);
+      setError(
+        err instanceof Error && err.name === 'NotAllowedError'
+          ? 'Permiso de micrófono denegado. Actívalo en Windows / tu navegador.'
+          : 'No se pudo acceder al micrófono.'
+      );
+    }
+  };
+
+  const formatDuration = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
 
   const handleApplyMessage = async (msgIndex: number, msg: AiChatMessage) => {
     if (!onApplyToReport || applyingId) return;
@@ -413,18 +666,60 @@ export function AiChatPanel({
       )}
 
       <div className="flex shrink-0 items-end gap-2">
-        <textarea
-          id="optimizer-ai-chat-input"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={handleKeyDown}
-          rows={2}
-          placeholder="Ej: Quiero priorizar daño en área para mapas Tier 15 y no morir por daño de Caos..."
-          className="flex-1 rounded-lg border border-poe-border bg-poe-bg px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-sky-400 focus:outline-none"
-        />
+        <div className="relative flex-1">
+          <textarea
+            id="optimizer-ai-chat-input"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            rows={2}
+            placeholder={
+              isRecording
+                ? 'Escuchando... pulsa el botón rojo para detener y transcribir.'
+                : isTranscribing
+                  ? 'Transcribiendo tu voz...'
+                  : 'Ej: Quiero priorizar daño en área para mapas Tier 15 y no morir por daño de Caos...'
+            }
+            className={`w-full rounded-lg border bg-poe-bg px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none ${
+              isRecording
+                ? 'border-red-500/70 ring-1 ring-red-500/40'
+                : 'border-poe-border focus:border-sky-400'
+            }`}
+          />
+          {isRecording && (
+            <span className="pointer-events-none absolute right-2.5 top-2 inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-950/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-red-200">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" />
+              {formatDuration(recordSeconds)}
+            </span>
+          )}
+        </div>
         <button
           type="button"
-          disabled={sending || !input.trim()}
+          disabled={sending || isTranscribing}
+          onClick={() => void startVoiceInput()}
+          title={
+            isRecording
+              ? 'Detener grabación y transcribir'
+              : 'Dictar mensaje con micrófono'
+          }
+          aria-label={isRecording ? 'Detener dictado por voz' : 'Iniciar dictado por voz'}
+          className={`inline-flex h-[54px] w-[54px] shrink-0 items-center justify-center rounded-lg border transition disabled:cursor-not-allowed disabled:opacity-45 ${
+            isRecording
+              ? 'border-red-400 bg-red-500/25 text-red-200 hover:bg-red-500/35'
+              : 'border-poe-border bg-poe-bg text-zinc-300 hover:border-sky-400 hover:text-sky-200'
+          }`}
+        >
+          {isTranscribing ? (
+            <Loader2 className="h-4 w-4 animate-spin text-sky-300" />
+          ) : isRecording ? (
+            <Square className="h-4 w-4 fill-current" />
+          ) : (
+            <Mic className="h-4 w-4" />
+          )}
+        </button>
+        <button
+          type="button"
+          disabled={sending || isTranscribing || !input.trim()}
           onClick={() => void handleSend()}
           className="inline-flex h-[54px] shrink-0 items-center gap-1.5 rounded-lg bg-sky-500 px-4 text-xs font-semibold text-zinc-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-45"
         >
