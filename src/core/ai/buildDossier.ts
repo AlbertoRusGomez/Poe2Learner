@@ -37,6 +37,7 @@ REGLAS ANTI-ALUCINACIÓN:
 - NO inventes gemas de soporte de resistencia (Fire/Cold/Lightning/Chaos Resistance), NO inventes "Cast on Damage"/"Cast on Hit"/"Cast when Damage Taken" ni uses nombres de PoE1 ("Increased Critical Hit Chance", "Increased Critical Hit Damage", "Concentrated Effect", "Increased Area of Effect", "Faster Attacks", "Elemental Damage with Attacks").
 - Usa SOLO nombres REALES de PoE2:
   * Trigger/Meta gems reales: "Cast on Critical", "Cast on Elemental Ailment" (NO "Cast on Freeze/Shock/Ignite/Damage"), "Cast on Block", "Cast on Charm Use", "Cast on Dodge", "Cast on Melee Kill", "Cast on Melee Stun", "Cast on Minion Death", "Curse on Block".
+  * Mecánica Meta-gems: en PoE2, la Spell disparada (ej. Ice Nova) Y las gemas de soporte se engarzan TODAS dentro de los 5 huecos de la Meta-gem (p. ej. Cast on Critical). Ice Nova dentro de Cast on Critical NO tiene sus propios huecos de soporte; NUNCA uses una habilidad activa (como Cold Snap / Snap) como gema de soporte.
   * Soportes reales: "Pinpoint Critical", "Supercritical", "Inexorable Critical", "Concentrated Area", "Magnified Area", "Heft", "Close Combat", "Rapid Attacks", "Rapid Casting", "Elemental Armament", "Cold Mastery", "Cold Penetration".
   * Las resistencias van en equipo/anillos (Amethyst Ring para Caos, NO Sapphire) o runas.
 - NO sugieras valores iguales o peores al actual (ej. botas 20% MS -> recomienda 30-35% MS).
@@ -562,6 +563,7 @@ Usa únicamente mecánicas reales de PoE2:
 - NO existe Crafting Bench de PoE1, NO existen enlaces en armaduras/armas (no hables de "6-socket armor" ni de enlazar dos habilidades activas juntas en el mismo equipo). Cada habilidad activa tiene hasta 5 engarces independientes de gemas de asistencia.
 - NO existe "Cast When Damage Taken" / "CWD", "Cast on Damage", "Cast on Hit", "Cast on Freeze/Shock/Ignite" ni gemas de soporte de resistencia (Fire/Cold/Lightning/Chaos Resistance).
 - Para triggers en PoE2 usa ÚNICAMENTE los nombres EXACTOS reales: Cast on Critical, Cast on Elemental Ailment, Cast on Block, Cast on Charm Use, Cast on Dodge, Cast on Melee Kill, Cast on Melee Stun, Cast on Minion Death, Curse on Block.
+- Mecánica Meta-gems PoE2: cuando uses una Meta-gem (ej. Cast on Critical), la Spell disparada (ej. Ice Nova) se engarza DENTRO de Cast on Critical y las gemas de soporte también se engarzan en Cast on Critical (NO dentro de Ice Nova). NUNCA recomiendes una Spell activa (como Cold Snap / Snap) como gema de soporte.
 - Para soportes usa ÚNICAMENTE nombres REALES de PoE2 (ej. Magnified Area, NO "Increased Area of Effect"; Concentrated Area, NO "Concentrated Effect"; Pinpoint Critical, NO "Increased Critical Hit Chance"; Supercritical, NO "Increased Critical Hit Damage"; Rapid Attacks, NO "Faster Attacks"; Elemental Armament, NO "Elemental Damage with Attacks").
 - Si recomiendas añadir una gema activa nueva, indica explícitamente si va en un hueco libre o qué gema equipada quitar/reemplazar.
 Formato: usa listas limpias con guiones y negritas simples si hace falta; NO uses etiquetas HTML como <br> ni tablas complejas.
@@ -598,6 +600,7 @@ export function buildChatToReportPatchPrompt(
 Solo mecánicas PoE2 (max 3P/3S, sin enlaces en equipo, sin gemas de soporte de resistencia).
 PROHIBIDO emitir nombres inexistentes o de PoE1: si el chat mencionó alguno, corrígelo al nombre EXACTO de PoE2 antes de escribir el JSON:
 - "Cast on Damage" / "Cast on Hit" / "Cast when Damage Taken" / "Cast on Freeze/Shock/Ignite" -> "Cast on Elemental Ailment" o "Cast on Critical" (lista real: Cast on Critical, Cast on Elemental Ailment, Cast on Block, Cast on Charm Use, Cast on Dodge, Cast on Melee Kill, Cast on Melee Stun, Cast on Minion Death, Curse on Block).
+- En PoE2, cuando se usa una Meta-gem (Cast on Critical, etc.), los soportes van en la Meta-gem (junto con la Spell disparada), NO en la Spell disparada, y NUNCA pongas una Spell activa (Cold Snap / Snap) como soporte.
 - "Increased Area of Effect" -> "Magnified Area"; "Concentrated Effect" -> "Concentrated Area"; "Increased Critical Hit Chance" -> "Pinpoint Critical"; "Increased Critical Hit Damage" -> "Supercritical"; "Faster Attacks" -> "Rapid Attacks"; "Faster Casting" -> "Rapid Casting".
 - Si recomienda añadir una gema nueva, indica también en recommendedChange si va en hueco libre o qué habilidad actual sustituir.
 Devuelve ÚNICAMENTE JSON válido (sin markdown):

@@ -355,19 +355,24 @@ export function validateAiReport(
     const isFakeResSupport = FAKE_SUPPORT_GEM_PATTERNS.some((pat) =>
       pat.test(combinedText)
     );
+    const isNonExistentTrigger = INVALID_TRIGGER_GEM_WARNINGS.some((rule) =>
+      rule.pattern.test(combinedText)
+    );
 
-    if (isFakeResSupport) {
+    if (isFakeResSupport || isNonExistentTrigger) {
       filteredCount += 1;
       continue;
     }
 
     const warnings: string[] = [];
-    for (const rule of INVALID_TRIGGER_GEM_WARNINGS) {
-      if (rule.pattern.test(combinedText)) {
-        warnings.push(
-          `"${rule.badName}" no existe en PoE2. Usa el nombre real: ${rule.hint}.`
-        );
-      }
+    if (
+      /como\s+soporte\s+de\s+ice\s+nova|soporte\s+cold\s+snap|cold\s+snap\s*\([^)]*\)\s+como\s+soporte/i.test(
+        combinedText
+      )
+    ) {
+      warnings.push(
+        'En PoE2, las gemas de soporte se engarzan en la Meta-gem (p. ej. Cast on Critical), NO dentro de Ice Nova. Además Cold Snap / Snap es una habilidad activa, no un soporte.'
+      );
     }
     const matchedSkill = build.skills.find((s) => {
       const targetLower = (rec.target ?? '').toLowerCase();

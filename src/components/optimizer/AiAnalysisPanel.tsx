@@ -30,6 +30,7 @@ import {
   Store,
   TrendingDown,
   TrendingUp,
+  X,
   Zap,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -641,6 +642,8 @@ function extractProposedNewSkillVisual(
 
   for (const key of sortedSkillKeys) {
     if (equippedLower.has(key)) continue;
+    // Ignore short ambiguous skill names like "snap" when it's actually part of "cold snap"
+    if (key === 'snap' && /cold\s+snap/i.test(combinedLower)) continue;
     const pat = new RegExp(`\\b${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
     if (pat.test(combinedLower)) {
       const display = titleCaseGem(key);
@@ -1373,6 +1376,33 @@ export function AiAnalysisPanel({
     setSelectedPreferences((prev) =>
       prev.includes(prefId) ? prev.filter((id) => id !== prefId) : [...prev, prefId]
     );
+  };
+
+  const handleDeleteChatRecommendation = async (
+    category: 'equipment' | 'passive_tree' | 'gems',
+    targetTitle: string
+  ) => {
+    if (!rawReport) return;
+    const key = targetTitle.trim().toLowerCase();
+    const filterFn = (list: typeof rawReport.gemsRecommendations) =>
+      list.filter((r) => !(r.source === 'chat' && r.title.trim().toLowerCase() === key));
+    const nextReport: AiAnalysisReport = {
+      ...rawReport,
+      equipmentRecommendations:
+        category === 'equipment'
+          ? filterFn(rawReport.equipmentRecommendations)
+          : rawReport.equipmentRecommendations,
+      passiveTreeRecommendations:
+        category === 'passive_tree'
+          ? filterFn(rawReport.passiveTreeRecommendations)
+          : rawReport.passiveTreeRecommendations,
+      gemsRecommendations:
+        category === 'gems'
+          ? filterFn(rawReport.gemsRecommendations)
+          : rawReport.gemsRecommendations,
+    };
+    const saved = await saveAiReport(nextReport);
+    setRawReport(saved);
   };
 
   const toggleCard = (key: string) => {
@@ -2578,21 +2608,33 @@ export function AiAnalysisPanel({
                                 )}
                               </div>
 
-                              {(matchedSkill || diff || newSkillProposal) && (
-                                <button
-                                  type="button"
-                                  onClick={() => toggleCard(cardKey)}
-                                  aria-expanded={isExpanded}
-                                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-poe-border bg-poe-panel px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-poe-gold/60 hover:text-poe-goldBright"
-                                >
-                                  <span>{isExpanded ? 'Ocultar cambio' : 'Ver cambio'}</span>
-                                  {isExpanded ? (
-                                    <ChevronUp className="h-3.5 w-3.5" />
-                                  ) : (
-                                    <ChevronDown className="h-3.5 w-3.5" />
-                                  )}
-                                </button>
-                              )}
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                {(matchedSkill || diff || newSkillProposal) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleCard(cardKey)}
+                                    aria-expanded={isExpanded}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-poe-border bg-poe-panel px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-poe-gold/60 hover:text-poe-goldBright"
+                                  >
+                                    <span>{isExpanded ? 'Ocultar cambio' : 'Ver cambio'}</span>
+                                    {isExpanded ? (
+                                      <ChevronUp className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <ChevronDown className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                )}
+                                {rec.source === 'chat' && (
+                                  <button
+                                    type="button"
+                                    title="Quitar esta recomendación del informe"
+                                    onClick={() => void handleDeleteChatRecommendation('gems', rec.title)}
+                                    className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-poe-border bg-poe-panel text-zinc-400 transition hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-300"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
                             </div>
 
                             {rec.currentIssue && (
