@@ -14,6 +14,7 @@ import { sendAiChatMessage, transcribeAudioForChat } from '@/core/ai/aiService';
 import { sanitizeInvalidPoE2GemMentions } from '@/core/ai/aiValidator';
 import { buildAiChatSystemPrompt } from '@/core/ai/buildDossier';
 import type { PassiveTreeData } from '@/core/passive-tree/treeData';
+import type { PassiveTreeAnalysis } from '@/types/analysis';
 import type {
   ActiveWeaponSet,
   AiAnalysisReport,
@@ -35,6 +36,61 @@ interface AiChatPanelProps {
   onApplyToReport?: (userQuestion: string, assistantReply: string) => Promise<string>;
   onSwitchToReport?: () => void;
   treeData?: PassiveTreeData | null;
+  passiveAnalysis?: PassiveTreeAnalysis | null;
+}
+
+const CHAT_STORAGE_PREFIX = 'poe2-ai-chat:';
+const MAX_PERSISTED_MESSAGES = 60;
+
+interface StoredChatState {
+  messages: AiChatMessage[];
+  appliedSummary: Record<string, string>;
+}
+
+function getChatStorageKey(buildId: string, weaponSet: ActiveWeaponSet): string {
+  return `${CHAT_STORAGE_PREFIX}${buildId}:set-${weaponSet}`;
+}
+
+function loadChatState(storageKey: string): StoredChatState {
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return { messages: [], appliedSummary: {} };
+    const parsed = JSON.parse(raw) as Partial<StoredChatState>;
+    const messages = Array.isArray(parsed.messages)
+      ? parsed.messages.filter(
+          (m): m is AiChatMessage =>
+            Boolean(m) &&
+            typeof m.id === 'string' &&
+            (m.role === 'user' || m.role === 'assistant') &&
+            typeof m.content === 'string'
+        )
+      : [];
+    const appliedSummary =
+      parsed.appliedSummary && typeof parsed.appliedSummary === 'object'
+        ? (parsed.appliedSummary as Record<string, string>)
+        : {};
+    return { messages, appliedSummary };
+  } catch {
+    return { messages: [], appliedSummary: {} };
+  }
+}
+
+function saveChatState(storageKey: string, state: StoredChatState): void {
+  try {
+    if (state.messages.length === 0) {
+      window.localStorage.removeItem(storageKey);
+      return;
+    }
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        messages: state.messages.slice(-MAX_PERSISTED_MESSAGES),
+        appliedSummary: state.appliedSummary,
+      })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 const QUICK_PROMPTS = [
@@ -197,13 +253,61 @@ export function AiChatPanel({
   onApplyToReport,
   onSwitchToReport,
   treeData,
+  passiveAnalysis,
 }: AiChatPanelProps) {
-  const [messages, setMessages] = useState<AiChatMessage[]>([]);
+  const storageKey = getChatStorageKey(build.id, activeWeaponSet);
+  const [chatState, setChatState] = useState<StoredChatState & { key: string }>(() => ({
+    key: storageKey,
+    ...loadChatState(storageKey),
+  }));
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [applyingId, setApplyingId] = useState<string | null>(null);
-  const [appliedSummary, setAppliedSummary] = useState<Record<string, string>>({});
+
+  const messages = chatState.key === storageKey ? chatState.messages : loadChatState(storageKey).messages;
+  const appliedSummary =
+    chatState.key === storageKey ? chatState.appliedSummary : loadChatState(storageKey).appliedSummary;
+
+  const setMessages = (
+    updater: AiChatMessage[] | ((prev: AiChatMessage[]) => AiChatMessage[])
+  ) => {
+    setChatState((prev) => {
+      const base = prev.key === storageKey ? prev : { key: storageKey, ...loadChatState(storageKey) };
+      const nextMessages = typeof updater === 'function' ? updater(base.messages) : updater;
+      return { ...base, key: storageKey, messages: nextMessages };
+    });
+  };
+
+  const setAppliedSummary = (
+    updater:
+      | Record<string, string>
+      | ((prev: Record<string, string>) => Record<string, string>)
+  ) => {
+    setChatState((prev) => {
+      const base = prev.key === storageKey ? prev : { key: storageKey, ...loadChatState(storageKey) };
+      const nextSummary =
+        typeof updater === 'function' ? updater(base.appliedSummary) : updater;
+      return { ...base, key: storageKey, appliedSummary: nextSummary };
+    });
+  };
+
+  // Re-hydrate chat state cleanly when switching builds or weapon sets
+  useEffect(() => {
+    setChatState((prev) =>
+      prev.key === storageKey ? prev : { key: storageKey, ...loadChatState(storageKey) }
+    );
+    setError(null);
+  }, [storageKey]);
+
+  // Persist conversation across tab switches ("Informe" <-> "Chat IA") and app restarts
+  useEffect(() => {
+    if (chatState.key !== storageKey) return;
+    saveChatState(storageKey, {
+      messages: chatState.messages,
+      appliedSummary: chatState.appliedSummary,
+    });
+  }, [chatState, storageKey]);
 
   // Voice dictation state (MediaRecorder + Groq Whisper in Electron; Web Speech API fallback in browser)
   const [isRecording, setIsRecording] = useState(false);
@@ -213,6 +317,11 @@ export function AiChatPanel({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recordTimerRef = useRef<number | null>(null);
+  const liveTranscribeTimerRef = useRef<number | null>(null);
+  const liveInFlightRef = useRef(false);
+  const liveReqIdRef = useRef(0);
+  const isStoppingVoiceRef = useRef(false);
+  const [livePreviewText, setLivePreviewText] = useState('');
   const speechRecRef = useRef<{
     stop: () => void;
     abort: () => void;
@@ -224,11 +333,16 @@ export function AiChatPanel({
       window.clearInterval(recordTimerRef.current);
       recordTimerRef.current = null;
     }
+    if (liveTranscribeTimerRef.current !== null) {
+      window.clearInterval(liveTranscribeTimerRef.current);
+      liveTranscribeTimerRef.current = null;
+    }
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((t) => t.stop());
       mediaStreamRef.current = null;
     }
     mediaRecorderRef.current = null;
+    liveInFlightRef.current = false;
     setRecordSeconds(0);
   };
 
@@ -250,16 +364,8 @@ export function AiChatPanel({
     };
   }, []);
 
-  const appendTranscript = (text: string) => {
-    const cleaned = text.trim();
-    if (!cleaned) return;
-    setInput((prev) => {
-      const base = prev.trimEnd();
-      return base ? `${base} ${cleaned}` : cleaned;
-    });
-  };
-
   const stopVoiceInput = () => {
+    isStoppingVoiceRef.current = true;
     if (speechRecRef.current) {
       try {
         speechRecRef.current.stop();
@@ -268,6 +374,7 @@ export function AiChatPanel({
       }
       speechRecRef.current = null;
       setIsRecording(false);
+      setLivePreviewText('');
       return;
     }
 
@@ -277,6 +384,7 @@ export function AiChatPanel({
     } else {
       stopMediaResources();
       setIsRecording(false);
+      setLivePreviewText('');
     }
   };
 
@@ -331,6 +439,8 @@ export function AiChatPanel({
         rec.continuous = true;
         speechBaseInputRef.current = input.trimEnd();
         speechRecRef.current = rec;
+        isStoppingVoiceRef.current = false;
+        setLivePreviewText('');
         setIsRecording(true);
 
         rec.onresult = (event) => {
@@ -340,6 +450,7 @@ export function AiChatPanel({
           }
           const cleanSpoken = spoken.trim();
           const base = speechBaseInputRef.current;
+          setLivePreviewText(cleanSpoken);
           setInput(base ? `${base} ${cleanSpoken}` : cleanSpoken);
         };
         rec.onerror = (ev) => {
@@ -354,6 +465,7 @@ export function AiChatPanel({
         rec.onend = () => {
           speechRecRef.current = null;
           setIsRecording(false);
+          setLivePreviewText('');
         };
         rec.start();
         return;
@@ -385,6 +497,10 @@ export function AiChatPanel({
         : new MediaRecorder(stream);
 
       mediaRecorderRef.current = recorder;
+      speechBaseInputRef.current = input.trimEnd();
+      isStoppingVoiceRef.current = false;
+      liveInFlightRef.current = false;
+      setLivePreviewText('');
       setRecordSeconds(0);
       setIsRecording(true);
 
@@ -398,6 +514,43 @@ export function AiChatPanel({
         });
       }, 1000);
 
+      // Periodically send the accumulated WebM stream (from chunk 0 so the header stays valid)
+      // to Groq Whisper so the user sees live text appear before stopping or sending.
+      liveTranscribeTimerRef.current = window.setInterval(() => {
+        if (
+          isStoppingVoiceRef.current ||
+          liveInFlightRef.current ||
+          audioChunksRef.current.length === 0
+        ) {
+          return;
+        }
+        const mimeType = recorder.mimeType || 'audio/webm';
+        const snapshotBlob = new Blob(audioChunksRef.current, { type: mimeType });
+        if (snapshotBlob.size < 1600) return;
+
+        const reqId = liveReqIdRef.current + 1;
+        liveReqIdRef.current = reqId;
+        liveInFlightRef.current = true;
+
+        void transcribeAudioForChat(snapshotBlob, 'es')
+          .then((res) => {
+            if (isStoppingVoiceRef.current || reqId !== liveReqIdRef.current) return;
+            const cleaned = res.text.trim();
+            if (!cleaned) return;
+            setLivePreviewText(cleaned);
+            const base = speechBaseInputRef.current;
+            setInput(base ? `${base} ${cleaned}` : cleaned);
+          })
+          .catch(() => {
+            // Silently ignore transient partial-chunk errors while still recording
+          })
+          .finally(() => {
+            if (reqId === liveReqIdRef.current) {
+              liveInFlightRef.current = false;
+            }
+          });
+      }, 2500);
+
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) {
           audioChunksRef.current.push(ev.data);
@@ -405,11 +558,16 @@ export function AiChatPanel({
       };
 
       recorder.onstop = () => {
+        isStoppingVoiceRef.current = true;
+        const finalReqId = liveReqIdRef.current + 1;
+        liveReqIdRef.current = finalReqId;
+
         const mimeType = recorder.mimeType || 'audio/webm';
         const blob = new Blob(audioChunksRef.current, { type: mimeType });
         audioChunksRef.current = [];
         stopMediaResources();
         setIsRecording(false);
+        setLivePreviewText('');
 
         if (blob.size < 400) {
           return;
@@ -418,7 +576,11 @@ export function AiChatPanel({
         setIsTranscribing(true);
         void transcribeAudioForChat(blob, 'es')
           .then((res) => {
-            appendTranscript(res.text);
+            if (finalReqId !== liveReqIdRef.current) return;
+            const cleaned = res.text.trim();
+            if (!cleaned) return;
+            const base = speechBaseInputRef.current;
+            setInput(base ? `${base} ${cleaned}` : cleaned);
           })
           .catch((err) => {
             setError(
@@ -430,7 +592,7 @@ export function AiChatPanel({
           });
       };
 
-      recorder.start();
+      recorder.start(1000);
     } catch (err) {
       stopMediaResources();
       setIsRecording(false);
@@ -501,7 +663,8 @@ export function AiChatPanel({
         activeWeaponSet,
         report,
         preferences,
-        treeData
+        treeData,
+        passiveAnalysis
       );
       const res = await sendAiChatMessage({
         provider,
@@ -567,7 +730,9 @@ export function AiChatPanel({
                 setMessages([]);
                 setAppliedSummary({});
                 setError(null);
+                saveChatState(storageKey, { messages: [], appliedSummary: {} });
               }}
+              title="Borrar el historial guardado de esta build y set"
               className="inline-flex items-center gap-1 rounded border border-poe-border bg-poe-bg px-2 py-0.5 text-[10px] text-zinc-400 hover:border-zinc-500 hover:text-zinc-200"
             >
               <Trash2 className="h-3 w-3" />
@@ -666,6 +831,20 @@ export function AiChatPanel({
           })
         )}
 
+        {isRecording && (
+          <div className="flex justify-end">
+            <div className="max-w-[92%] rounded-lg border border-dashed border-red-400/50 bg-red-950/20 px-3.5 py-2 text-xs leading-relaxed text-zinc-200">
+              <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-red-300">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" />
+                Escuchando en vivo ({formatDuration(recordSeconds)})
+              </div>
+              <div className="whitespace-pre-wrap text-zinc-200">
+                {livePreviewText || 'Habla ahora… el texto aparecerá aquí antes de enviar.'}
+              </div>
+            </div>
+          </div>
+        )}
+
         {sending && (
           <div className="flex items-center gap-2 text-xs text-sky-300">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -690,9 +869,9 @@ export function AiChatPanel({
             rows={2}
             placeholder={
               isRecording
-                ? 'Escuchando... pulsa el botón rojo para detener y transcribir.'
+                ? 'Escuchando en vivo... el texto aparece arriba y aquí para que lo revises antes de enviar.'
                 : isTranscribing
-                  ? 'Transcribiendo tu voz...'
+                  ? 'Refinando transcripción final...'
                   : 'Ej: Quiero priorizar daño en área para mapas Tier 15 y no morir por daño de Caos...'
             }
             className={`w-full rounded-lg border bg-poe-bg px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none ${
