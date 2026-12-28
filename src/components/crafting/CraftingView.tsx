@@ -1,5 +1,9 @@
 import {
+  Bone,
   CheckCircle2,
+  Flame,
+  FlaskConical,
+  GitMerge,
   Hammer,
   Info,
   Lock,
@@ -19,6 +23,7 @@ import {
 import {
   resolveCraftingCurrencyIcons,
   resolveOmenIconUrl,
+  type CurrencyIconKind,
 } from '@/core/crafting/currencyIcons';
 import { useBuildStore } from '@/store/useBuildStore';
 import type {
@@ -39,13 +44,53 @@ function getCraftingSlotLabel(slot: EquipmentSlot): string {
   return slot === 'ring1' || slot === 'ring2' ? 'Ring' : SLOT_LABELS[slot];
 }
 
+function FallbackCurrencyIcon({ kind }: { kind: CurrencyIconKind }) {
+  switch (kind) {
+    case 'bone':
+      return <Bone className="h-3.5 w-3.5 shrink-0 text-amber-200/90" />;
+    case 'fracture':
+      return <Lock className="h-3.5 w-3.5 shrink-0 text-yellow-300" />;
+    case 'emotion':
+      return <FlaskConical className="h-3.5 w-3.5 shrink-0 text-cyan-300" />;
+    case 'vaal':
+      return <Flame className="h-3.5 w-3.5 shrink-0 text-red-400" />;
+    case 'recombinator':
+      return <GitMerge className="h-3.5 w-3.5 shrink-0 text-emerald-300" />;
+    case 'omen':
+      return <Sparkles className="h-3.5 w-3.5 shrink-0 text-purple-300" />;
+    default:
+      return <Store className="h-3.5 w-3.5 shrink-0 opacity-80" />;
+  }
+}
+
+function defaultChipAccent(kind: CurrencyIconKind): string {
+  switch (kind) {
+    case 'bone':
+      return 'border-amber-500/40 bg-amber-950/30 text-amber-100';
+    case 'fracture':
+      return 'border-yellow-500/45 bg-yellow-950/30 text-yellow-100';
+    case 'emotion':
+      return 'border-cyan-500/40 bg-cyan-950/30 text-cyan-100';
+    case 'vaal':
+      return 'border-red-500/40 bg-red-950/30 text-red-200';
+    case 'recombinator':
+      return 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200';
+    case 'omen':
+      return 'border-purple-500/45 bg-purple-500/15 text-purple-200';
+    default:
+      return 'border-poe-border bg-poe-panel text-zinc-200';
+  }
+}
+
 function CurrencyIconChip({
   label,
   iconUrl,
-  accentClass = 'border-poe-border bg-poe-panel text-zinc-200',
+  kind = 'currency',
+  accentClass,
 }: {
   label: string;
   iconUrl: string | null;
+  kind?: CurrencyIconKind;
   accentClass?: string;
 }) {
   const [failed, setFailed] = useState(false);
@@ -56,7 +101,9 @@ function CurrencyIconChip({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${accentClass}`}
+      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+        accentClass ?? defaultChipAccent(kind)
+      }`}
     >
       {iconUrl && !failed ? (
         <img
@@ -66,7 +113,7 @@ function CurrencyIconChip({
           className="h-4 w-4 shrink-0 object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
         />
       ) : (
-        <Store className="h-3.5 w-3.5 shrink-0 opacity-80" />
+        <FallbackCurrencyIcon kind={kind} />
       )}
       <span>{label}</span>
     </span>
@@ -85,6 +132,18 @@ const PHASE_BADGE: Record<string, { label: string; className: string }> = {
   rare: {
     label: 'Raro',
     className: 'border-amber-500/45 bg-amber-500/15 text-amber-300',
+  },
+  lock: {
+    label: 'Fractura',
+    className: 'border-yellow-500/45 bg-yellow-500/15 text-yellow-200',
+  },
+  desecrate: {
+    label: 'Abyss',
+    className: 'border-lime-500/45 bg-lime-500/15 text-lime-200',
+  },
+  anoint: {
+    label: 'Anoint',
+    className: 'border-cyan-500/45 bg-cyan-500/15 text-cyan-200',
   },
   finish: {
     label: 'Remate',
@@ -169,15 +228,25 @@ export function CraftingView() {
       const matchStatKey = (text: string): string | null => {
         const lower = text.toLowerCase();
         if (lower.includes('movement speed')) return 'movement_speed_pct';
-        if (lower.includes('chaos resistance')) return 'chaos_resistance';
-        if (lower.includes('fire resistance')) return 'fire_resistance';
-        if (lower.includes('cold resistance')) return 'cold_resistance';
-        if (lower.includes('lightning resistance')) return 'lightning_resistance';
+        if (lower.includes('all elemental res')) return 'all_elemental_resistances';
+        if (lower.includes('chaos resistance') || lower.includes('chaos res')) return 'chaos_resistance';
+        if (lower.includes('fire resistance') || lower.includes('fire res')) return 'fire_resistance';
+        if (lower.includes('cold resistance') || lower.includes('cold res')) return 'cold_resistance';
+        if (lower.includes('lightning resistance') || lower.includes('lightning res')) return 'lightning_resistance';
         if (lower.includes('maximum life')) return 'flat_life';
         if (lower.includes('maximum mana')) return 'flat_mana';
+        if (lower.includes('evasion and energy shield') || lower.includes('evasion & es')) return 'local_evasion_es_pct';
+        if (lower.includes('global defenc') || lower.includes('global defens')) return 'global_defences_pct';
         if (lower.includes('energy shield') && lower.includes('%')) return 'local_es_pct';
         if (lower.includes('energy shield')) return 'local_flat_es';
         if (lower.includes('evasion')) return 'evasion_flat';
+        if (lower.includes('physical damage') && lower.includes('%')) return 'local_phys_pct';
+        if (lower.includes('physical damage') && lower.includes('attack')) return 'flat_phys_attack';
+        if (lower.includes('cold damage') && lower.includes('attack')) return 'flat_cold_attack';
+        if (lower.includes('spell damage')) return 'spell_damage_pct';
+        if (lower.includes('lightning damage')) return 'lightning_damage_pct';
+        if (lower.includes('melee skill')) return 'melee_gem_level';
+        if (lower.includes('item rarity') || lower.includes('rarity of items')) return 'item_rarity_pct';
         if (lower.includes('critical')) return 'crit_chance_pct';
         if (lower.includes('attack speed')) return 'attack_speed_pct';
         if (lower.includes('strength')) return 'strength';
@@ -208,6 +277,9 @@ export function CraftingView() {
         .map((id) => ALL_AFFIXES.find((a) => a.id === id)?.minIlvl ?? 80)
         .reduce((max, val) => Math.max(max, val), craftingHandoff.ilvl ?? 80);
       setChosenIlvl(Math.min(84, Math.max(50, desiredMinIlvl)));
+      if (craftingHandoff.budgetTier) {
+        setBudgetTier(craftingHandoff.budgetTier);
+      }
       setHandoffBanner(
         craftingHandoff.sourceItemName
           ? `Cargada propuesta del Optimizer: ${craftingHandoff.sourceItemName} (${getCraftingSlotLabel(targetSlot)})`
@@ -254,9 +326,9 @@ export function CraftingView() {
 
   // Live shopping list of exact currencies & omens used in the current route (updates with budget tier!)
   const requiredMaterials = useMemo(() => {
-    const currencies: Array<{ label: string; iconUrl: string | null }> = [];
+    const currencies: Array<{ label: string; iconUrl: string | null; kind: CurrencyIconKind }> = [];
     const seenCurr = new Set<string>();
-    const omens: Array<{ label: string; iconUrl: string }> = [];
+    const omens: Array<{ label: string; iconUrl: string; kind: CurrencyIconKind }> = [];
     const seenOmen = new Set<string>();
 
     for (const step of plan.steps) {
@@ -265,14 +337,19 @@ export function CraftingView() {
           const key = item.label.trim().toLowerCase();
           if (seenCurr.has(key)) continue;
           seenCurr.add(key);
-          currencies.push({ label: item.label, iconUrl: item.iconUrl });
+          currencies.push({ label: item.label, iconUrl: item.iconUrl, kind: item.kind });
         }
       }
       if (step.omenUsed) {
-        const key = step.omenUsed.trim().toLowerCase();
-        if (!seenOmen.has(key)) {
+        for (const omenItem of step.omenUsed.split('+').map((p) => p.trim()).filter(Boolean)) {
+          const key = omenItem.toLowerCase();
+          if (seenOmen.has(key)) continue;
           seenOmen.add(key);
-          omens.push({ label: step.omenUsed, iconUrl: resolveOmenIconUrl(step.omenUsed) });
+          omens.push({
+            label: omenItem,
+            iconUrl: resolveOmenIconUrl(omenItem),
+            kind: 'omen',
+          });
         }
       }
     }
@@ -425,6 +502,7 @@ export function CraftingView() {
                 key={`req-${curr.label}`}
                 label={curr.label}
                 iconUrl={curr.iconUrl}
+                kind={curr.kind}
               />
             ))}
             {requiredMaterials.omens.map((omen) => (
@@ -432,7 +510,7 @@ export function CraftingView() {
                 key={`req-o-${omen.label}`}
                 label={omen.label}
                 iconUrl={omen.iconUrl}
-                accentClass="border-purple-500/45 bg-purple-500/15 text-purple-200"
+                kind="omen"
               />
             ))}
           </div>
@@ -779,17 +857,25 @@ export function CraftingView() {
                           key={`${step.order}-c-${cIdx}`}
                           label={curr.label}
                           iconUrl={curr.iconUrl}
+                          kind={curr.kind}
                         />
                       ))}
                     </div>
                     {step.omenUsed && (
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-zinc-500">Omen:</span>
-                        <CurrencyIconChip
-                          label={step.omenUsed}
-                          iconUrl={resolveOmenIconUrl(step.omenUsed)}
-                          accentClass="border-purple-500/40 bg-purple-500/10 text-purple-200"
-                        />
+                        {step.omenUsed
+                          .split('+')
+                          .map((p) => p.trim())
+                          .filter(Boolean)
+                          .map((omenLabel, oIdx) => (
+                            <CurrencyIconChip
+                              key={`${step.order}-o-${oIdx}`}
+                              label={omenLabel}
+                              iconUrl={resolveOmenIconUrl(omenLabel)}
+                              kind="omen"
+                            />
+                          ))}
                       </div>
                     )}
                     <span>
@@ -811,14 +897,14 @@ export function CraftingView() {
                           key={`${step.order}-f-${fIdx}`}
                           label={curr.label}
                           iconUrl={curr.iconUrl}
-                          accentClass="border-amber-500/35 bg-amber-950/40 text-amber-100"
+                          kind={curr.kind}
                         />
                       ))}
                       {step.onFail.omenUsed && (
                         <CurrencyIconChip
                           label={step.onFail.omenUsed}
                           iconUrl={resolveOmenIconUrl(step.onFail.omenUsed)}
-                          accentClass="border-purple-500/40 bg-purple-500/15 text-purple-200"
+                          kind="omen"
                         />
                       )}
                       {step.onFail.returnToStep && (

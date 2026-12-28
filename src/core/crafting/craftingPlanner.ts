@@ -178,6 +178,178 @@ function resolveExactPoE2Essence(
       note: 'garantiza % defensas (Armour/Evasion/ES) en armadura',
     };
   }
+  if (/strength|dexterity|intelligence/.test(hay)) {
+    return {
+      name: 'Greater Essence of the Infinite',
+      note: 'garantiza +25–27 Strength/Dexterity/Intelligence',
+    };
+  }
+  return null;
+}
+
+/**
+ * Perfect Essences in PoE2 apply to RARE items, replacing 1 random modifier
+ * with a signature endgame modifier.
+ */
+function resolveExactPerfectEssence(
+  slot: EquipmentSlot,
+  desiredDefs: AffixDefinition[]
+): { name: string; effect: string } | null {
+  const keys = new Set(desiredDefs.map((d) => d.statKey));
+
+  if (slot === 'weapon1' || slot === 'weapon2') {
+    if (keys.has('melee_gem_level')) {
+      return {
+        name: 'Perfect Essence of Battle',
+        effect: '+2 Attack Skills (1H/Bow) o +3 Attack Skills (2H)',
+      };
+    }
+    if (keys.has('attack_speed_pct')) {
+      return {
+        name: 'Perfect Essence of Haste',
+        effect: '20–25% chance to gain Onslaught on Killing Hits',
+      };
+    }
+    if (keys.has('flat_cold_attack')) {
+      return {
+        name: 'Perfect Essence of Ice',
+        effect: 'Gain 15–20% of Damage as Extra Cold',
+      };
+    }
+    return {
+      name: 'Perfect Essence of Abrasion',
+      effect: 'Gain 15–20% of Damage as Extra Physical',
+    };
+  }
+
+  if (slot === 'body') {
+    if (keys.has('flat_life')) {
+      return {
+        name: 'Perfect Essence of the Body',
+        effect: '8–10% increased maximum Life',
+      };
+    }
+    return {
+      name: 'Perfect Essence of Seeking',
+      effect: 'Hits against you have 40–50% reduced Critical Damage Bonus',
+    };
+  }
+
+  if (slot === 'amulet') {
+    if (keys.has('strength') || keys.has('dexterity') || keys.has('intelligence')) {
+      return {
+        name: 'Perfect Essence of the Infinite',
+        effect: '7–10% increased Strength, Dexterity or Intelligence',
+      };
+    }
+    return {
+      name: 'Perfect Essence of Enhancement',
+      effect: '20–30% increased Global Armour, Evasion and Energy Shield',
+    };
+  }
+
+  return null;
+}
+
+function resolveExactAbyssalBone(
+  slot: EquipmentSlot,
+  budgetTier: CraftingBudgetTier
+): { name: string; targetLabel: string } {
+  const prefix = budgetTier === 'minmax' ? 'Ancient' : 'Preserved';
+  if (slot === 'weapon1' || slot === 'weapon2') {
+    return { name: `${prefix} Jawbone`, targetLabel: 'arma / quiver' };
+  }
+  if (slot === 'ring1' || slot === 'ring2' || slot === 'amulet' || slot === 'belt') {
+    return { name: `${prefix} Collarbone`, targetLabel: 'anillo / amuleto / cinturón' };
+  }
+  return { name: `${prefix} Rib`, targetLabel: 'armadura (helm/body/gloves/boots)' };
+}
+
+function resolveExactCatalyst(
+  slot: EquipmentSlot,
+  desiredDefs: AffixDefinition[]
+): { name: string; enhances: string } {
+  const keys = new Set(desiredDefs.map((d) => d.statKey));
+  if (keys.has('flat_life')) {
+    return { name: 'Flesh Catalyst', enhances: 'Life' };
+  }
+  if (keys.has('flat_mana')) {
+    return { name: 'Neural Catalyst', enhances: 'Mana' };
+  }
+  if (
+    keys.has('local_flat_es') ||
+    keys.has('local_es_pct') ||
+    keys.has('evasion_flat') ||
+    keys.has('global_defences_pct')
+  ) {
+    return { name: 'Carapace Catalyst', enhances: 'Defences (Armour/Evasion/ES)' };
+  }
+  if (keys.has('flat_phys_attack') || keys.has('flat_cold_attack') || keys.has('attack_speed_pct')) {
+    return { name: 'Reaver Catalyst', enhances: 'Attack' };
+  }
+  if (keys.has('strength') || keys.has('dexterity') || keys.has('intelligence')) {
+    return { name: 'Adaptive Catalyst', enhances: 'Attributes' };
+  }
+  return slot === 'amulet'
+    ? { name: 'Adaptive Catalyst', enhances: 'Attributes' }
+    : { name: 'Flesh Catalyst', enhances: 'Life' };
+}
+
+function resolveExactRuneOrCore(
+  slot: EquipmentSlot,
+  build: CharacterBuild | null,
+  budgetTier: CraftingBudgetTier
+): { currency: string; description: string } {
+  const chaosLow = build ? build.computedStats.resistances.chaos.current < 50 : false;
+  if (slot === 'weapon1' || slot === 'weapon2') {
+    if (budgetTier === 'minmax') {
+      return {
+        currency: 'Soul Core of Citaqualotl',
+        description: "Soul Core of Citaqualotl o Saqawal's Rune of the Sky (si escalas elemental/cargas)",
+      };
+    }
+    return {
+      currency: 'Iron Rune',
+      description: 'Iron Rune (+20% daño físico local) o Glacial Rune / Storm Rune',
+    };
+  }
+  if (chaosLow) {
+    const res = build!.computedStats.resistances;
+    const lowest = (['fire', 'cold', 'lightning'] as Array<'fire' | 'cold' | 'lightning'>).sort(
+      (a, b) => res[a].overcap - res[b].overcap
+    )[0];
+    if (lowest === 'fire') {
+      return {
+        currency: 'Desert Rune',
+        description: 'Desert Rune (Fire Res) para liberar sufijo y meter Chaos Resistance',
+      };
+    }
+    if (lowest === 'cold') {
+      return {
+        currency: 'Glacial Rune',
+        description: 'Glacial Rune (Cold Res) para liberar sufijo y meter Chaos Resistance',
+      };
+    }
+    return {
+      currency: 'Storm Rune',
+      description: 'Storm Rune (Lightning Res) para liberar sufijo y meter Chaos Resistance',
+    };
+  }
+  return {
+    currency: 'Iron Rune',
+    description: 'Iron Rune (+20% defensas locales) o Body Rune (+25 maximum Life)',
+  };
+}
+
+function findSharedTag(
+  existingMods: AffixDefinition[],
+  targetMod: AffixDefinition | undefined
+): string | null {
+  if (!targetMod || targetMod.tags.length === 0) return null;
+  const existingTags = new Set(existingMods.flatMap((m) => m.tags));
+  for (const tag of targetMod.tags) {
+    if (existingTags.has(tag)) return tag;
+  }
   return null;
 }
 
@@ -259,7 +431,6 @@ export function suggestDesiredAffixIdsForBuild(
     pickBest('flat_life');
   }
 
-  // Fill up to 3 with Fire/Lightning/Life if missing
   if (build) {
     const resOrder = (['fire', 'lightning', 'cold'] as const)
       .filter((el) => build.computedStats.resistances[el].overcap <= 28)
@@ -282,22 +453,11 @@ export function suggestDesiredAffixIdsForBuild(
   return picked;
 }
 
-function recommendedRuneForSlot(slot: EquipmentSlot, build: CharacterBuild | null): string {
-  const chaosLow = build ? build.computedStats.resistances.chaos.current < 50 : false;
-  if (slot === 'weapon1' || slot === 'weapon2') {
-    return 'Iron Rune (+20% daño físico) o Glacial/Storm Rune';
-  }
-  if (slot === 'body' || slot === 'helm' || slot === 'boots' || slot === 'gloves') {
-    return chaosLow
-      ? 'Desert/Glacial/Storm Rune para liberar un sufijo de resistencia y meter Chaos Res'
-      : 'Iron Rune (+20% defensas) o Body Rune (+25 Life)';
-  }
-  return 'Las piezas de joyería no llevan engarces de runa.';
-}
-
 /**
- * Generates a full mathematical PoE2 crafting plan using exact affix weights,
- * iLvl blocking analysis, and PoE2-native currency steps (Transmute/Augment/Essence -> Regal -> Exalt/Omen).
+ * Generates a full mathematical PoE2 1.0 crafting plan using exact affix weights,
+ * iLvl blocking, Greater/Perfect Essences, Ritual & Abyss Omens (Homogenising,
+ * Catalysing, Erasure, Whittling, Necromancy, Abyssal Echoes, Light, Sanctification),
+ * Fracturing Orbs, Abyssal Desecration bones, Amulet Liquid Emotions and exact Runes.
  */
 export function generateCraftingPlan(params: {
   targetSlot: EquipmentSlot;
@@ -326,13 +486,9 @@ export function generateCraftingPlan(params: {
       ? Math.max(...desiredDefs.map((d) => d.minIlvl))
       : Math.max(baseItem.requiredLevel, 80);
 
-  const chosenIlvl = Math.max(
-    1,
-    Math.min(84, params.chosenIlvl ?? minRequiredForTargets)
-  );
+  const chosenIlvl = Math.max(1, Math.min(84, params.chosenIlvl ?? minRequiredForTargets));
   const optimalIlvl = minRequiredForTargets;
 
-  // Build exact weight pool breakdown
   const availablePrefixes = slotAffixes.filter(
     (a) => a.type === 'prefix' && a.minIlvl <= chosenIlvl
   );
@@ -373,7 +529,6 @@ export function generateCraftingPlan(params: {
       return a.tier - b.tier;
     });
 
-  // Compute blocking stats at optimalIlvl vs max iLvl 84
   const blockedAtOptimal = slotAffixes.filter(
     (a) => a.minIlvl > chosenIlvl && !desiredSet.has(a.id)
   );
@@ -395,7 +550,6 @@ export function generateCraftingPlan(params: {
           : `iLvl ${chosenIlvl} desbloquea todo el pool de afijos para ${baseItem.name}.`,
   };
 
-  // Desired probabilities by pool
   const desiredPrefixes = desiredDefs.filter(
     (d) => d.type === 'prefix' && d.minIlvl <= chosenIlvl
   );
@@ -438,23 +592,17 @@ export function generateCraftingPlan(params: {
     targetSlot === 'ring2' ||
     targetSlot === 'amulet' ||
     targetSlot === 'belt';
+  const isRingOrAmulet = targetSlot === 'ring1' || targetSlot === 'ring2' || targetSlot === 'amulet';
 
   const firstMod = desiredDefs[0];
   const secondMod = desiredDefs[1];
   const usedIds = new Set([firstMod?.id, secondMod?.id].filter(Boolean));
   const finishMod =
-    desiredDefs[2] ??
-    [hardestSuffix, hardestPrefix].find((m) => m && !usedIds.has(m.id));
+    desiredDefs[2] ?? [hardestSuffix, hardestPrefix].find((m) => m && !usedIds.has(m.id));
 
-  const firstModLabel = firstMod
-    ? formatAffixLabel(firstMod)
-    : '1º mod clave (ej. Vida / MS)';
-  const secondModLabel = secondMod
-    ? formatAffixLabel(secondMod)
-    : '2º mod complementario';
-  const finishModLabel = finishMod
-    ? formatAffixLabel(finishMod)
-    : 'Afijo restante T1–T2';
+  const firstModLabel = firstMod ? formatAffixLabel(firstMod) : '1º mod clave (ej. Vida / MS)';
+  const secondModLabel = secondMod ? formatAffixLabel(secondMod) : '2º mod complementario';
+  const finishModLabel = finishMod ? formatAffixLabel(finishMod) : 'Afijo restante T1–T2';
 
   const pStep3 = firstMod ? probForAffix(firstMod) : pFallbackTransmute;
   const firstModBlocked = Boolean(firstMod && firstMod.minIlvl > chosenIlvl);
@@ -467,7 +615,7 @@ export function generateCraftingPlan(params: {
       : totalSuffixWeight
     : 0;
 
-  // In PoE2, Lesser/Standard/Greater Essences upgrade Magic -> Rare (Step 4), NEVER Normal -> Magic!
+  // In PoE2, Greater Essences upgrade Magic -> Rare (never Normal -> Magic)
   const step4Essence =
     budgetTier !== 'basic' && secondMod && !secondModBlocked && pStep4 > 0 && pStep4 < 0.25
       ? resolveExactPoE2Essence(secondMod, targetSlot)
@@ -489,268 +637,415 @@ export function generateCraftingPlan(params: {
       ? totalPrefixWeight
       : totalSuffixWeight
     : 0;
-  const useOmenStep5 = Boolean(
-    finishMod &&
+
+  const sharedExaltTag = findSharedTag(
+    [firstMod, secondMod].filter((m): m is AffixDefinition => Boolean(m)),
+    finishMod
+  );
+  const catalyst = resolveExactCatalyst(targetSlot, desiredDefs);
+  const runeChoice = resolveExactRuneOrCore(targetSlot, build, budgetTier);
+  const abyssBone = resolveExactAbyssalBone(targetSlot, budgetTier);
+  const perfectEssence = resolveExactPerfectEssence(targetSlot, desiredDefs);
+
+  const useCatalysingExalt = Boolean(
+    budgetTier === 'minmax' && isRingOrAmulet && finishMod && !finishModBlocked
+  );
+  const useHomogenisingExalt = Boolean(
+    budgetTier === 'minmax' && !useCatalysingExalt && sharedExaltTag && finishMod && !finishModBlocked
+  );
+  const useDirectionalExalt = Boolean(
+    !useCatalysingExalt &&
+      !useHomogenisingExalt &&
+      finishMod &&
       !finishModBlocked &&
       (budgetTier === 'minmax' || (budgetTier === 'balanced' && pStep5 < 0.25))
   );
-  const step5Omen = useOmenStep5
-    ? finishMod!.type === 'prefix'
-      ? 'Omen of Sinistral Exaltation'
-      : 'Omen of Dextral Exaltation'
-    : undefined;
 
-  const steps: CraftingStep[] = [
-    {
-      order: 1,
+  const exaltOmen = useCatalysingExalt
+    ? 'Omen of Catalysing Exaltation'
+    : useHomogenisingExalt
+      ? 'Omen of Homogenising Exaltation'
+      : useDirectionalExalt
+        ? finishMod!.type === 'prefix'
+          ? 'Omen of Sinistral Exaltation'
+          : 'Omen of Dextral Exaltation'
+        : undefined;
+
+  const erasureOmen =
+    finishMod?.type === 'prefix' ? 'Omen of Sinistral Erasure' : 'Omen of Dextral Erasure';
+
+  const steps: CraftingStep[] = [];
+  let nextOrder = 1;
+  const pushStep = (step: Omit<CraftingStep, 'order'>): number => {
+    const order = nextOrder++;
+    steps.push({ order, ...step });
+    return order;
+  };
+
+  // 1. Base
+  const baseStepOrder = pushStep({
+    phase: 'base',
+    action: `Conseguir base normal "${baseItem.name}" (iLvl ${chosenIlvl}+)`,
+    currencyUsed: 'PoE2 Trade2 / Drop',
+    expectedMod: baseItem.implicitText
+      ? `Implícito: ${baseItem.implicitText}`
+      : `Base limpia ${chosenIlvl}+`,
+    probability: 100,
+    estimatedAttempts: 1,
+    notes: ilvlAnalysis.explanation,
+  });
+
+  // 2. Quality / Sockets / Catalysts
+  if (isJewellery) {
+    pushStep({
       phase: 'base',
-      action: `Conseguir base normal "${baseItem.name}" (iLvl ${chosenIlvl}+)`,
-      currencyUsed: 'PoE2 Trade2 / Drop',
-      expectedMod: baseItem.implicitText ? `Implícito: ${baseItem.implicitText}` : `Base limpia ${chosenIlvl}+`,
+      action:
+        budgetTier === 'minmax' && isRingOrAmulet
+          ? `Aplicar 20% calidad con ${catalyst.name} antes del Exalt catalizado`
+          : `Preparar base de joyería (${catalyst.name} para el remate)`,
+      currencyUsed: catalyst.name,
+      expectedMod: `Potencia afijos de ${catalyst.enhances} (+20% calidad)`,
       probability: 100,
       estimatedAttempts: 1,
-      notes: ilvlAnalysis.explanation,
-    },
-    isJewellery
-      ? {
-          order: 2,
-          phase: 'base',
-          action: 'Preparar base de joyería (Catalysts opcionales)',
-          currencyUsed: 'Catalysts (opcional)',
-          expectedMod: 'Base normal lista (sin Scrap ni runas)',
-          probability: 100,
-          estimatedAttempts: 1,
-          notes:
-            "La joyería no usa Scrap ni Artificer's Orb: pasa directo al paso mágico. Los Catalysts pueden potenciar afijos al final.",
-        }
-      : {
-          order: 2,
-          phase: 'base',
-          action:
-            budgetTier === 'basic'
-              ? 'Subir calidad en base normal (sockets opcionales)'
-              : 'Subir calidad y abrir engarces de runa en base normal',
-          currencyUsed:
-            targetSlot === 'weapon1' || targetSlot === 'weapon2'
-              ? budgetTier === 'basic'
-                ? "Blacksmith's Whetstone"
-                : "Blacksmith's Whetstone + Artificer's Orb"
-              : budgetTier === 'basic'
-                ? "Armourer's Scrap"
-                : "Armourer's Scrap + Artificer's Orb",
-          expectedMod:
-            budgetTier === 'basic'
-              ? '20% Quality lista (añade sockets cuando te salga mejora)'
-              : '20% Quality + huecos de runa listos',
-          probability: 100,
-          estimatedAttempts: 1,
-          notes:
-            budgetTier === 'basic'
-              ? 'Ahorra Artificer’s Orb hasta confirmar que la pieza merece quedarse equipada.'
-              : 'En PoE2 conviene preparar calidad/sockets antes de gastar currency rara.',
-        },
-    {
-      order: 3,
-      phase: 'magic',
-      action: `Tirar Transmute + Augment buscando "${firstModLabel}"`,
-      currencyUsed: 'Orb of Transmutation + Orb of Augmentation',
-      expectedMod: firstModLabel,
-      probability: roundPct(pStep3 * 100),
-      estimatedAttempts: firstModBlocked ? 0 : attemptsFor(pStep3),
-      notes: firstModBlocked
-        ? `"${firstModLabel}" requiere iLvl ${firstMod?.minIlvl}+ y está bloqueado con iLvl ${chosenIlvl}.`
-        : /movement speed/i.test(firstModLabel)
-          ? `No existe Essence de Movement Speed en PoE2: tira Transmute/Augment sobre bases iLvl ${chosenIlvl}+ o compra directamente la base mágica ya con "${firstModLabel}" en Trade2. Peso ${firstMod?.weight} / pool ${totalPrefixWeight}.`
-          : budgetTier === 'basic' && firstMod && pStep3 < 0.2
-            ? `Modo básico: prob. natural ${roundPct(pStep3 * 100)}%. Quédate con cualquier tier útil que mejore tu pieza actual.`
-            : firstMod
-              ? `En PoE2 las Essences suben de Mágico → Raro (paso 4), así que primero asegura el mod clave en mágico. Peso ${firstMod.weight} / pool ${
-                  firstMod.type === 'prefix' ? totalPrefixWeight : totalSuffixWeight
-                } (${firstMod.type === 'prefix' ? 'prefijo' : 'sufijo'}).`
-              : `Probabilidad estimada sobre el pool disponible (${chosenIlvl}).`,
-      onFail:
-        !firstModBlocked && roundPct(pStep3 * 100) < 100
+      notes:
+        budgetTier === 'minmax' && isRingOrAmulet
+          ? `En Min-max puedes consumir la calidad de ${catalyst.name} con Omen of Catalysing Exaltation para sesgar el Exalted Orb hacia ${catalyst.enhances}.`
+          : "La joyería no usa Armourer's Scrap ni Artificer's Orb. Guarda los Catalysts para potenciar tus mods finales.",
+    });
+  } else {
+    pushStep({
+      phase: 'base',
+      action:
+        budgetTier === 'basic'
+          ? 'Subir calidad al 20% en base normal (sockets opcionales)'
+          : 'Subir calidad al 20% y abrir sockets de runa en base normal',
+      currencyUsed:
+        targetSlot === 'weapon1' || targetSlot === 'weapon2'
           ? budgetTier === 'basic'
+            ? "Blacksmith's Whetstone"
+            : "Blacksmith's Whetstone + Artificer's Orb"
+          : budgetTier === 'basic'
+            ? "Armourer's Scrap"
+            : "Armourer's Scrap + Artificer's Orb",
+      expectedMod:
+        budgetTier === 'basic'
+          ? '20% Quality lista (añade sockets cuando salga mejora)'
+          : '20% Quality + huecos de runa listos',
+      probability: 100,
+      estimatedAttempts: 1,
+      notes:
+        budgetTier === 'basic'
+          ? "Ahorra Artificer's Orb hasta confirmar que la pieza merece quedarse equipada."
+          : 'En PoE2 conviene preparar calidad/sockets antes de gastar currency rara.',
+    });
+  }
+
+  // 3. Magic base (Transmute + Augment)
+  const magicStepOrder = pushStep({
+    phase: 'magic',
+    action: `Tirar Orb of Transmutation + Orb of Augmentation buscando "${firstModLabel}"`,
+    currencyUsed: 'Orb of Transmutation + Orb of Augmentation',
+    expectedMod: firstModLabel,
+    probability: roundPct(pStep3 * 100),
+    estimatedAttempts: firstModBlocked ? 0 : attemptsFor(pStep3),
+    notes: firstModBlocked
+      ? `"${firstModLabel}" requiere iLvl ${firstMod?.minIlvl}+ y está bloqueado con iLvl ${chosenIlvl}.`
+      : /movement speed/i.test(firstModLabel)
+        ? `No existe Essence de Movement Speed en PoE2: tira Transmutation/Augmentation sobre bases iLvl ${chosenIlvl}+ o compra directamente la base mágica ya con "${firstModLabel}". Peso ${firstMod?.weight} / pool ${totalPrefixWeight}.`
+        : budgetTier === 'basic' && firstMod && pStep3 < 0.2
+          ? `Modo básico: prob. natural ${roundPct(pStep3 * 100)}%. Quédate con cualquier tier útil que mejore tu pieza actual.`
+          : firstMod
+            ? `En PoE2 las Greater Essences suben de Mágico → Raro (paso siguiente), así que asegura primero el mod clave en mágico. Peso ${firstMod.weight} / pool ${
+                firstMod.type === 'prefix' ? totalPrefixWeight : totalSuffixWeight
+              } (${firstMod.type === 'prefix' ? 'prefijo' : 'sufijo'}).`
+            : `Probabilidad estimada sobre el pool disponible (${chosenIlvl}).`,
+    onFail:
+      !firstModBlocked && roundPct(pStep3 * 100) < 100
+        ? budgetTier === 'basic'
+          ? {
+              action:
+                'En PoE2 no existe Orb of Scouring: si el Augment no te sirve, vende la base y empieza en otra normal limpia.',
+              currencyUsed: 'PoE2 Trade2 / Drop',
+              returnToStep: baseStepOrder,
+            }
+          : {
+              action:
+                'Si el otro mod sí es bueno, usa Orb of Annulment para limpiarlo y repite Orb of Augmentation (si borra el mod bueno, vuelve al paso 1).',
+              currencyUsed: 'Orb of Annulment',
+              returnToStep: nextOrder,
+            }
+        : undefined,
+  });
+
+  // 4. Magic -> Rare (Greater Essence or Regal Orb)
+  pushStep({
+    phase: 'rare',
+    action: step4Essence
+      ? `Subir a Rare garantizando "${secondModLabel}" con ${step4Essence.name}`
+      : useOmenStep4
+        ? `Subir a Rare dirigiendo "${secondModLabel}" con Regal Orb + ${step4Omen}`
+        : `Subir a Rare buscando "${secondModLabel}" con Regal Orb`,
+    currencyUsed: step4Essence ? step4Essence.name : 'Regal Orb',
+    omenUsed: step4Omen,
+    expectedMod: secondModLabel,
+    probability: step4Essence ? 100 : roundPct(pStep4 * 100),
+    estimatedAttempts: secondModBlocked ? 0 : step4Essence ? 1 : attemptsFor(pStep4),
+    notes: secondModBlocked
+      ? `"${secondModLabel}" requiere iLvl ${secondMod?.minIlvl}+ y está bloqueado con iLvl ${chosenIlvl}.`
+      : step4Essence
+        ? `Usa ${step4Essence.name} (${step4Essence.note}) sobre el ítem mágico — no necesitas Regal Orb ni Omen. Prob. natural era ${roundPct(
+            pStep4 * 100
+          )}%, así ahorras ~${attemptsFor(pStep4)} intentos.`
+        : useOmenStep4
+          ? `Activa ${step4Omen} en tu inventario antes de tirar Regal Orb para forzar que añada un ${
+              secondMod?.type === 'prefix' ? 'prefijo' : 'sufijo'
+            }. Peso ${secondMod?.weight} / pool ${step4PoolTotal}.`
+          : secondMod
+            ? `Usa Regal Orb (no hay Greater Essence exacta para este afijo o estás en modo Básico). Peso ${secondMod.weight} / pool ${step4PoolTotal} (${
+                secondMod.type === 'prefix' ? 'prefijo' : 'sufijo'
+              }).`
+            : 'Usa Regal Orb para convertir la base mágica en rara.',
+    onFail:
+      !useGreaterEssenceStep4 && !secondModBlocked && roundPct(pStep4 * 100) < 100
+        ? budgetTier === 'basic'
+          ? {
+              action:
+                'Si no mejora tu equipo actual, guárdala/véndela y vuelve a empezar en otra base normal limpia.',
+              currencyUsed: 'PoE2 Trade2 / Drop',
+              returnToStep: baseStepOrder,
+            }
+          : budgetTier === 'minmax'
             ? {
-                action:
-                  'En PoE2 no existe Orb of Scouring: si el Augment/Transmute no te sirve, vende la base y empieza en una normal limpia.',
-                currencyUsed: 'PoE2 Trade2 / Drop',
-                returnToStep: 1,
+                action: `Activa ${
+                  secondMod?.type === 'prefix'
+                    ? 'Omen of Sinistral Annulment'
+                    : 'Omen of Dextral Annulment'
+                } + Orb of Annulment para retirar el mod malo y repite este paso (si vuelve a mágica, tira Regal Orb).`,
+                currencyUsed: 'Orb of Annulment',
+                omenUsed:
+                  secondMod?.type === 'prefix'
+                    ? 'Omen of Sinistral Annulment'
+                    : 'Omen of Dextral Annulment',
+                returnToStep: magicStepOrder + 1,
               }
             : {
                 action:
-                  'Si el otro mod sí es bueno, tira Orb of Annulment para intentar limpiarlo y repite el Augment (si borra el mod bueno, vuelve al paso 1).',
+                  'Tira Orb of Annulment para intentar quitar el mod malo y repetir el paso anterior (si elimina el mod bueno, reinicia en el paso 1).',
                 currencyUsed: 'Orb of Annulment',
-                returnToStep: 3,
+                returnToStep: magicStepOrder + 1,
               }
-          : undefined,
-    },
-    {
-      order: 4,
-      phase: 'rare',
-      action: step4Essence
-        ? `Subir a Rare garantizando "${secondModLabel}" con ${step4Essence.name}`
-        : useOmenStep4
-          ? `Subir a Rare dirigiendo "${secondModLabel}" con Regal Orb + Omen`
-          : `Subir a Rare buscando "${secondModLabel}" con Regal Orb`,
-      currencyUsed: step4Essence ? step4Essence.name : 'Regal Orb',
-      omenUsed: step4Omen,
-      expectedMod: secondModLabel,
-      probability: step4Essence ? 100 : roundPct(pStep4 * 100),
-      estimatedAttempts: secondModBlocked
-        ? 0
-        : step4Essence
-          ? 1
-          : attemptsFor(pStep4),
-      notes: secondModBlocked
-        ? `"${secondModLabel}" requiere iLvl ${secondMod?.minIlvl}+ y está bloqueado con iLvl ${chosenIlvl}.`
-        : step4Essence
-          ? `Usa ${step4Essence.name} (${step4Essence.note}) sobre el ítem mágico — no necesitas Regal ni Omen. Prob. natural era ${roundPct(
-              pStep4 * 100
-            )}%, así ahorras ~${attemptsFor(pStep4)} intentos.`
-          : useOmenStep4
-            ? `Activa ${step4Omen} en tu inventario justo antes de tirar el Regal Orb para forzar que añada un ${
-                secondMod?.type === 'prefix' ? 'prefijo' : 'sufijo'
-              }. Peso ${secondMod?.weight} / pool ${step4PoolTotal}.`
-            : secondMod
-              ? `Usa solo Regal Orb (no hay Essence exacta para este afijo o estás en modo Básico). Peso ${secondMod.weight} / pool ${step4PoolTotal} (${
-                  secondMod.type === 'prefix' ? 'prefijo' : 'sufijo'
-                }).`
-              : 'Usa Regal Orb para convertir la base mágica en rara.',
-      onFail:
-        !useGreaterEssenceStep4 && !secondModBlocked && roundPct(pStep4 * 100) < 100
-          ? budgetTier === 'basic'
-            ? {
-                action:
-                  'Si no mejora tu pieza actual, guárdala/véndela y vuelve a empezar en otra base normal limpia (más barato que anular).',
-                currencyUsed: 'PoE2 Trade2 / Drop',
-                returnToStep: 1,
-              }
-            : budgetTier === 'minmax'
-              ? {
-                  action: `Activa ${
-                    secondMod?.type === 'prefix'
-                      ? 'Omen of Sinistral Annulment'
-                      : 'Omen of Dextral Annulment'
-                  } + Orb of Annulment para quitar el mod malo protegiendo los demás y repite este paso (si queda mágica, vuelve a tirar Regal).`,
-                  currencyUsed: 'Orb of Annulment',
-                  omenUsed:
-                    secondMod?.type === 'prefix'
-                      ? 'Omen of Sinistral Annulment'
-                      : 'Omen of Dextral Annulment',
-                  returnToStep: 4,
-                }
-              : {
-                  action:
-                    'Tira Orb of Annulment para intentar quitar el mod malo y repetir el paso 4 (si elimina el mod bueno, reinicia en el paso 1).',
-                  currencyUsed: 'Orb of Annulment',
-                  returnToStep: 4,
-                }
-          : undefined,
-    },
-    {
-      order: 5,
-      phase: 'rare',
-      action: useOmenStep5
-        ? `Añadir "${finishModLabel}" con Exalted Orb + Omen`
-        : `Añadir "${finishModLabel}" con Exalted Orb`,
-      currencyUsed: 'Exalted Orb',
-      omenUsed: step5Omen,
-      expectedMod: finishModLabel,
-      probability: roundPct(pStep5 * 100),
-      estimatedAttempts: finishModBlocked ? 0 : attemptsFor(pStep5),
-      notes: finishModBlocked
-        ? `"${finishModLabel}" requiere iLvl ${finishMod?.minIlvl}+ y está bloqueado con iLvl ${chosenIlvl}.`
-        : useOmenStep5
-          ? `Activa ${step5Omen} antes del Exalted Orb. Peso ${finishMod?.weight} / pool ${step5PoolTotal} (${
-              finishMod?.type === 'prefix' ? 'prefijo' : 'sufijo'
-            }).${
-              budgetTier === 'minmax'
-                ? ' Para pulir el mod más bajo al final, usa Omen of Whittling + Chaos Orb.'
-                : ''
-            }`
-          : finishMod
-            ? `Opción sin Omen (Exalted directo). Peso ${finishMod.weight} / pool ${step5PoolTotal} (${
-                finishMod.type === 'prefix' ? 'prefijo' : 'sufijo'
+        : undefined,
+  });
+
+  // 5. Optional Fracturing Orb lock (Min-max only)
+  if (budgetTier === 'minmax') {
+    pushStep({
+      phase: 'lock',
+      action: `(Opcional recomendado) Bloquear el mod T1 clave con Fracturing Orb`,
+      currencyUsed: 'Fracturing Orb',
+      expectedMod: `1 afijo bloqueado permanente (${firstModLabel})`,
+      probability: 25,
+      estimatedAttempts: 1,
+      notes:
+        'Un Fracturing Orb bloquea 1 afijo aleatorio en un Rare (no se borra con Chaos Orb, Orb of Annulment ni Perfect Essence). Úsalo aquí si ya clavaste un T1 difícil; si prefieres no arriesgar la base, salta al paso siguiente.',
+      onFail: {
+        action:
+          'Si fractura un mod basura, vende la base o úsala como material de Recombinator y arranca con una base limpia.',
+        currencyUsed: 'Recombinator',
+        returnToStep: baseStepOrder,
+      },
+    });
+  }
+
+  // 6. Exalt step (with Homogenising / Catalysing / Directional Omen)
+  const exaltStepOrder = pushStep({
+    phase: 'rare',
+    action: exaltOmen
+      ? `Añadir "${finishModLabel}" con Exalted Orb + ${exaltOmen}`
+      : `Añadir "${finishModLabel}" con Exalted Orb`,
+    currencyUsed: 'Exalted Orb',
+    omenUsed: exaltOmen,
+    expectedMod: finishModLabel,
+    probability: roundPct(pStep5 * 100),
+    estimatedAttempts: finishModBlocked ? 0 : attemptsFor(pStep5),
+    notes: finishModBlocked
+      ? `"${finishModLabel}" requiere iLvl ${finishMod?.minIlvl}+ y está bloqueado con iLvl ${chosenIlvl}.`
+      : useCatalysingExalt
+        ? `Activa Omen of Catalysing Exaltation: consumirá el 20% de ${catalyst.name} para disparar el peso de mods de ${catalyst.enhances}.`
+        : useHomogenisingExalt
+          ? `Activa Omen of Homogenising Exaltation: el Exalted Orb añadirá un mod que comparta el tag "${sharedExaltTag}" con un afijo ya presente.`
+          : useDirectionalExalt
+            ? `Activa ${exaltOmen} antes del Exalted Orb. Peso ${finishMod?.weight} / pool ${step5PoolTotal} (${
+                finishMod?.type === 'prefix' ? 'prefijo' : 'sufijo'
               }).`
-            : 'Completa el objeto con Exalted Orb.',
-      onFail:
-        !finishModBlocked && roundPct(pStep5 * 100) < 100
-          ? budgetTier === 'basic'
+            : finishMod
+              ? `Opción sin Omen (Exalted Orb directo). Peso ${finishMod.weight} / pool ${step5PoolTotal} (${
+                  finishMod.type === 'prefix' ? 'prefijo' : 'sufijo'
+                }).`
+              : 'Completa el objeto con Exalted Orb.',
+    onFail:
+      !finishModBlocked && roundPct(pStep5 * 100) < 100
+        ? budgetTier === 'basic'
+          ? {
+              action:
+                'Si ya mejora tu equipo, quédatela. Si no, tira un Chaos Orb (si te sobra) o reinicia en otra base limpia.',
+              currencyUsed: 'Chaos Orb',
+              returnToStep: nextOrder,
+            }
+          : budgetTier === 'minmax'
             ? {
-                action:
-                  'Si los demás afijos ya mejoran tu equipo, quédatela. Si no, usa un Chaos Orb (si te sobra) o reinicia en otra base limpia.',
+                action: `Usa ${erasureOmen} + Chaos Orb para eliminar solo el ${
+                  finishMod?.type === 'prefix' ? 'prefijo' : 'sufijo'
+                } malo (o Omen of Whittling + Chaos Orb si es el mod de menor nivel) y vuelve a exaltar.`,
                 currencyUsed: 'Chaos Orb',
-                returnToStep: 5,
+                omenUsed: erasureOmen,
+                returnToStep: nextOrder,
               }
-            : budgetTier === 'minmax'
-              ? {
-                  action:
-                    'Activa Omen of Whittling + Chaos Orb para sustituir únicamente el mod de menor nivel hasta acertar (o usa Omen of Annulment + Orb of Annulment y repite el Exalt).',
-                  currencyUsed: 'Chaos Orb',
-                  omenUsed: 'Omen of Whittling',
-                  returnToStep: 5,
-                }
-              : {
-                  action:
-                    'Si quieres arriesgar para salvarla, tira Orb of Annulment para abrir hueco y repite el paso 5; si borra un mod clave, vuelve al paso 1.',
-                  currencyUsed: 'Orb of Annulment',
-                  returnToStep: 5,
-                }
-          : undefined,
-    },
-    isJewellery
-      ? {
-          order: 6,
-          phase: 'finish',
-          action:
-            budgetTier === 'basic'
-              ? 'Opcional: mejorar calidad con Catalysts si se queda fija'
-              : 'Rematar calidad con Catalysts según afijos finales',
-          currencyUsed: 'Catalysts de PoE2 (opcional)',
-          expectedMod: recommendedRuneForSlot(targetSlot, build),
-          probability: 100,
-          estimatedAttempts: 1,
-          notes:
-            'Usa Catalysts acordes a los mods conseguidos (vida, resistencias, daño elemental o atributos) para potenciar hasta un 20%.',
-        }
-      : {
-          order: 6,
-          phase: 'finish',
-          action: 'Rematar con runas óptimas',
-          currencyUsed: 'Runas de PoE2',
-          expectedMod: recommendedRuneForSlot(targetSlot, build),
-          probability: 100,
-          estimatedAttempts: 1,
-          notes:
-            'Usa las runas para terminar de cuadrar resistencias elementales y liberar sufijos para Chaos Res.',
-        },
-  ];
+            : {
+                action:
+                  'Si quieres salvarla, tira Orb of Annulment para abrir hueco y repite este Exalted Orb; si borra un mod clave, vuelve al paso 1.',
+                currencyUsed: 'Orb of Annulment',
+                returnToStep: nextOrder,
+              }
+        : undefined,
+  });
+
+  // 7. Abyssal Desecration (Balanced & Min-max)
+  if (budgetTier !== 'basic') {
+    const necroOmen =
+      finishMod?.type === 'prefix' ? 'Omen of Sinistral Necromancy' : 'Omen of Dextral Necromancy';
+    const desecrateStepOrder = pushStep({
+      phase: 'desecrate',
+      action:
+        budgetTier === 'minmax'
+          ? `Profanar con ${abyssBone.name} + ${necroOmen} y revelar en el Well of Souls`
+          : `Profanar con ${abyssBone.name} y revelar en el Well of Souls`,
+      currencyUsed: abyssBone.name,
+      omenUsed: budgetTier === 'minmax' ? `${necroOmen} + Omen of Abyssal Echoes` : undefined,
+      expectedMod: `1 mod Desecrated de Abyss para ${abyssBone.targetLabel} (elige entre 3)`,
+      probability: 100,
+      estimatedAttempts: 1,
+      notes:
+        budgetTier === 'minmax'
+          ? `${necroOmen} fuerza si el mod Desecrated será prefijo o sufijo; Omen of Abyssal Echoes te deja rerollear una vez las 3 opciones del Well of Souls.`
+          : `Los huesos (${abyssBone.name}) añaden 1 mod Profanado exclusivo de Abyss y te muestran 3 opciones en el Well of Souls. Si el ítem está lleno, expulsa 1 mod aleatorio.`,
+      onFail: {
+        action:
+          'Activa Omen of Light y tira Orb of Annulment: elimina únicamente el mod Desecrated sin tocar los demás afijos, y vuelve a aplicar el hueso.',
+        currencyUsed: 'Orb of Annulment',
+        omenUsed: 'Omen of Light',
+        returnToStep: nextOrder,
+      },
+    });
+    void desecrateStepOrder;
+  }
+
+  // 8. Perfect Essence optional finisher (Min-max, slots with verified Perfect Essence)
+  if (budgetTier === 'minmax' && perfectEssence) {
+    pushStep({
+      phase: 'rare',
+      action: `(Opcional) Rematar con ${perfectEssence.name} sobre el Rare`,
+      currencyUsed: perfectEssence.name,
+      expectedMod: perfectEssence.effect,
+      probability: 100,
+      estimatedAttempts: 1,
+      notes: `Las Perfect Essences se aplican sobre ítems RAROS (eliminan 1 mod aleatorio y garantizan su mod signature). Si tienes 1 mod relleno sacrificable o un T1 ya fracturado, ${perfectEssence.name} da un techo de poder enorme.`,
+      onFail: {
+        action:
+          'Si elimina un mod clave no fracturado, usa Omen of Sinistral Annulment / Omen of Dextral Annulment + Orb of Annulment para recuperar el hueco o repite desde el Exalt.',
+        currencyUsed: 'Orb of Annulment',
+        omenUsed: 'Omen of Dextral Annulment',
+        returnToStep: exaltStepOrder,
+      },
+    });
+  }
+
+  // 9. Amulet Anoint / Instilling (ALWAYS before Sanctification / Vaal Orb!)
+  if (targetSlot === 'amulet') {
+    pushStep({
+      phase: 'anoint',
+      action: 'Instilar (Anoint) una Notable en The Withered Willow antes de bloquear el ítem',
+      currencyUsed: 'Liquid Ire + Liquid Guilt + Liquid Greed',
+      expectedMod: '1 Notable Pasiva extra gratis (ej. la de tu árbol objetivo)',
+      probability: 100,
+      estimatedAttempts: 1,
+      notes:
+        'Pulsa Alt sobre la Notable en el árbol para ver su receta exacta de 3 Liquid Emotions (antes Distilled Emotions). Hazlo SIEMPRE antes de Sanctification o Vaal Orb, ya que ambos bloquean el amuleto para siempre.',
+    });
+  }
+
+  // 10. Final finish: exact Runes / Catalysts + optional Sanctification or Vaal Orb
+  if (isJewellery) {
+    pushStep({
+      phase: 'finish',
+      action:
+        budgetTier === 'minmax'
+          ? `Rematar calidad con ${catalyst.name} y (opcional) Santificar o Corromper`
+          : `Rematar calidad al 20% con ${catalyst.name}`,
+      currencyUsed:
+        budgetTier === 'minmax' ? `${catalyst.name} + Divine Orb` : catalyst.name,
+      omenUsed: budgetTier === 'minmax' ? 'Omen of Sanctification' : undefined,
+      expectedMod:
+        budgetTier === 'minmax'
+          ? `Calidad ${catalyst.enhances} + rolls 0.78×–1.22× (Sanctified)`
+          : `20% calidad potenciando ${catalyst.enhances}`,
+      probability: budgetTier === 'minmax' ? 50 : 100,
+      estimatedAttempts: 1,
+      notes:
+        budgetTier === 'minmax'
+          ? 'Omen of Sanctification + Divine Orb multiplica cada mod entre 0.78× y 1.22× y lo deja PERMANENTEMENTE bloqueado (sin más craft ni anoint). Alternativa de alto riesgo: Vaal Orb.'
+          : `${catalyst.name} potencia hasta un 20% todos los modificadores de ${catalyst.enhances}.`,
+    });
+  } else {
+    pushStep({
+      phase: 'finish',
+      action:
+        budgetTier === 'minmax'
+          ? `Engarzar ${runeChoice.currency} y (opcional) Santificar o Corromper`
+          : `Engarzar ${runeChoice.currency}`,
+      currencyUsed:
+        budgetTier === 'minmax' ? `${runeChoice.currency} + Divine Orb` : runeChoice.currency,
+      omenUsed: budgetTier === 'minmax' ? 'Omen of Sanctification' : undefined,
+      expectedMod: runeChoice.description,
+      probability: budgetTier === 'minmax' ? 50 : 100,
+      estimatedAttempts: 1,
+      notes:
+        budgetTier === 'minmax'
+          ? 'Engarza runas/Soul Cores ANTES de usar Omen of Sanctification + Divine Orb (0.78×–1.22×) o Vaal Orb, porque ambos bloquean el objeto permanentemente.'
+          : 'Usa las runas exactas para cuadrar resistencias elementales y liberar sufijos para Chaos Resistance.',
+    });
+  }
 
   const expectedTotalAttempts = steps
-    .filter((s) => s.phase !== 'base' && s.phase !== 'finish')
+    .filter((s) => s.phase !== 'base' && s.phase !== 'finish' && s.phase !== 'anoint')
     .reduce((acc, s) => acc + s.estimatedAttempts, 0);
 
   const alternativeTips: string[] = [
     budgetTier === 'basic'
-      ? 'Modo Básico: usa solo currency común (Transmute, Augment, Regal, Exalted). No persigas T1 perfecto: cualquier pieza con 2–3 stats útiles que mejore tu equipo actual ya compensa.'
+      ? 'Modo Básico: usa solo currency común (Orb of Transmutation, Orb of Augmentation, Regal Orb, Exalted Orb). Quédate con cualquier pieza con 2–3 stats útiles que mejore tu equipo actual.'
       : budgetTier === 'minmax'
-        ? 'Modo Min-max: prioriza bases limpias de iLvl alto, Essences para asegurar mods raros y Omens dirigidos (Coronation / Exaltation / Whittling) para no perder slots.'
-        : 'Modo Intermedio: reserva Essences / Greater Essences solo para mods con probabilidad natural < 20% y ahorra Omens caros para bases finales.',
+        ? `Modo Min-max: combina Fracturing Orb, Omen of Homogenising Exaltation / Omen of Catalysing Exaltation, ${abyssBone.name} (+ Omen of Light para limpiar) y remate con Omen of Sanctification + Divine Orb.`
+        : `Modo Intermedio: reserva Greater Essences para mods con prob. < 25%, remata con ${abyssBone.name} en el Well of Souls y guarda Omen of Light para rescatar un mod Profanado malo.`,
   ];
+
+  if (budgetTier !== 'basic') {
+    alternativeTips.push(
+      'Recombinator (alternativa): si consigues dos bases distintas con 1–2 afijos T1 limpios cada una (o un craft fallido con un buen mod), puedes fusionarlas en el Recombinator para rescatar ambos.'
+    );
+  }
   if (desiredDefs.some((d) => d.statKey === 'chaos_resistance')) {
     alternativeTips.push(
-      'Chaos Resistance tiene weight bajo (250 en T1). En anillos prioriza base Amethyst Ring para partir con implícito de caos.'
+      'Chaos Resistance tiene weight bajo (250 en T1). En anillos prioriza base Amethyst Ring o garantiza el sufijo con Greater Essence of Ruin.'
     );
   }
   if (desiredDefs.some((d) => d.statKey === 'movement_speed_pct')) {
     alternativeTips.push(
-      'Para 35% Movement Speed en botas necesitas mínimo iLvl 82 (weight 350). Si buscas presupuesto medio, iLvl 65+ con 30% MS duplica la probabilidad (weight 700).'
+      'Para 35% Movement Speed en botas necesitas mínimo iLvl 82 (weight 350). No existe Essence de Movement Speed en PoE2: tira Orb of Transmutation/Augmentation o compra la base mágica ya con MS.'
     );
   }
   if (expectedTotalAttempts >= 18) {
     alternativeTips.push(
-      `Este craft requiere ~${expectedTotalAttempts} pasos/intentos estimados: compara antes en PoE2 Trade2 si ya hay una pieza hecha más barata.`
+      `Este craft requiere ~${expectedTotalAttempts} pasos/intentos estimados: compara antes en PoE2 Trade2 si ya hay una pieza hecha o una base Fractured más barata.`
     );
   }
 

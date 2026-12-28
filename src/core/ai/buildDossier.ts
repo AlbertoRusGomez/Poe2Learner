@@ -36,6 +36,11 @@ REGLAS ANTI-ALUCINACIÓN:
 - NO repitas soportes ya listados en "equipped" de la misma habilidad.
 - NO inventes gemas de soporte de resistencia (Fire/Cold/Lightning/Chaos Resistance) ni uses nombres de PoE1 ("Increased Critical Hit Chance", "Increased Critical Hit Damage", "Concentrated Effect"). Usa nombres REALES de PoE2 (ej. "Pinpoint Critical", "Supercritical", "Inexorable Critical", "Concentrated Area", "Magnified Area", "Heft", "Close Combat", "Rapid Attacks", "Rapid Casting"). Las resistencias van en equipo/anillos (Amethyst Ring para Caos, NO Sapphire) o runas.
 - NO sugieras valores iguales o peores al actual (ej. botas 20% MS -> recomienda 30-35% MS).
+- Si recomiendas CRAFTEAR una mejora, usa mecánicas REALES y NOMBRES EXACTOS de PoE2 1.0 (nunca digas solo "Essence", "Omen" o "Catalyst"):
+  * Greater Essence of ... (suben Mágico -> Raro; NO existe Essence de Movement Speed). Perfect Essence of ... (sobre Raro, sustituyen 1 mod aleatorio por un signature mod: Battle, Abrasion, Ice, Haste, the Body, Seeking, the Infinite, Enhancement).
+  * Abyssal Desecration (Well of Souls): Preserved/Ancient Jawbone (arma/quiver), Rib (armadura), Collarbone (joyería) + Omen of Sinistral/Dextral Necromancy, Omen of Abyssal Echoes, y Omen of Light + Orb of Annulment para limpiar solo el mod Desecrated.
+  * Omens avanzados: Omen of Homogenising Exaltation (mismo tag), Omen of Catalysing Exaltation (joyería), Omen of Sinistral/Dextral Erasure (Chaos dirigido), Omen of Whittling, Omen of Sanctification + Divine Orb (0.78x-1.22x, bloquea el ítem).
+  * Fracturing Orb (bloquea 1 T1), Recombinator (fusiona 2 bases), Breach Catalysts (Flesh/Neural/Carapace/Reaver/Adaptive Catalyst), Anoint de amuleto con 3 Liquid Emotions (SIEMPRE antes de Omen of Sanctification o Vaal Orb).
 - Revisa también nivel y calidad de gemas: si una gema principal tiene "quality" < 20 (o null = no registrada, verificar), recomienda subir su calidad al 20% con Gemcutter's Prism; si "lv" < 20, recomienda subirla a Lv 20 con Uncut Skill Gems.
 - En árbol y proposedChanges.passiveTreeChanges, usa SOLO IDs numéricos y nombres presentes en "tree" del dossier.
 - Prioriza según "prefs" y "goal" si existen. Responde en español.

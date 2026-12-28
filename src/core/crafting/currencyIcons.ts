@@ -1,14 +1,26 @@
+export type CurrencyIconKind =
+  | 'currency'
+  | 'omen'
+  | 'rune'
+  | 'catalyst'
+  | 'bone'
+  | 'emotion'
+  | 'fracture'
+  | 'vaal'
+  | 'recombinator'
+  | 'trade';
+
 export interface ResolvedCurrencyIcon {
   label: string;
   iconUrl: string | null;
-  kind: 'currency' | 'omen' | 'rune' | 'catalyst' | 'trade';
+  kind: CurrencyIconKind;
 }
 
 const CURRENCY_PATTERNS: Array<{
   pattern: RegExp;
   label: string;
   iconUrl: string | null;
-  kind: ResolvedCurrencyIcon['kind'];
+  kind: CurrencyIconKind;
 }> = [
   {
     pattern: /blacksmith'?s\s+whetstone/i,
@@ -41,6 +53,12 @@ const CURRENCY_PATTERNS: Array<{
     kind: 'currency',
   },
   {
+    pattern: /perfect\s+essence/i,
+    label: 'Perfect Essence',
+    iconUrl: 'https://cdn.poe2db.tw/image/Art/2DItems/Currency/Essence/GreaterCriticalEssence.webp',
+    kind: 'currency',
+  },
+  {
     pattern: /greater\s+essence/i,
     label: 'Greater Essence',
     iconUrl: 'https://cdn.poe2db.tw/image/Art/2DItems/Currency/Essence/GreaterCriticalEssence.webp',
@@ -51,6 +69,36 @@ const CURRENCY_PATTERNS: Array<{
     label: 'Essence',
     iconUrl: 'https://cdn.poe2db.tw/image/Art/2DItems/Currency/Essence/DefencesEssence.webp',
     kind: 'currency',
+  },
+  {
+    pattern: /fracturing\s+orb|fractured/i,
+    label: 'Fracturing Orb',
+    iconUrl: null,
+    kind: 'fracture',
+  },
+  {
+    pattern: /recombinator/i,
+    label: 'Recombinator',
+    iconUrl: null,
+    kind: 'recombinator',
+  },
+  {
+    pattern: /(gnawed|preserved|ancient)\s+(jawbone|rib|collarbone|clavicle|cranium|vertebrae|spine)/i,
+    label: 'Abyssal Bone',
+    iconUrl: null,
+    kind: 'bone',
+  },
+  {
+    pattern: /vaal\s+orb/i,
+    label: 'Vaal Orb',
+    iconUrl: null,
+    kind: 'vaal',
+  },
+  {
+    pattern: /(liquid|distilled)\s+(ire|guilt|greed|paranoia|envy|disgust|despair|fear|isolation|suffering|emotion)/i,
+    label: 'Liquid Emotion',
+    iconUrl: null,
+    kind: 'emotion',
   },
   {
     pattern: /regal\s+orb|regal/i,
@@ -83,16 +131,22 @@ const CURRENCY_PATTERNS: Array<{
     kind: 'currency',
   },
   {
-    pattern: /catalyst/i,
-    label: 'Catalysts',
+    pattern: /(flesh|neural|carapace|adaptive|reaver|uul-netol'?s|tul'?s|xoph'?s|esh'?s|chayula'?s)?\s*catalyst/i,
+    label: 'Catalyst',
     iconUrl: 'https://cdn.poe2db.tw/image/Art/2DItems/Currency/Breach/BreachCatalystAttribute.webp',
     kind: 'catalyst',
   },
   {
-    pattern: /runa|rune/i,
-    label: 'Runas de PoE2',
+    pattern: /runa|rune|soul\s+core/i,
+    label: 'Rune / Soul Core',
     iconUrl: 'https://cdn.poe2db.tw/image/Art/2DItems/Currency/Runes/EnhanceRune.webp',
     kind: 'rune',
+  },
+  {
+    pattern: /omen\s+of\s+catalys/i,
+    label: 'Omen of Catalysing Exaltation',
+    iconUrl: 'https://cdn.poe2db.tw/image/Art/2DItems/Currency/Omens/OmenOnExaltConsumeQuality.webp',
+    kind: 'omen',
   },
   {
     pattern: /omen/i,
@@ -109,26 +163,27 @@ const CURRENCY_PATTERNS: Array<{
 ];
 
 /**
- * Extracts one or more PoE2 currency/omen/rune icons from a step's `currencyUsed` or `omenUsed` string.
+ * Extracts one or more PoE2 currency/omen/rune/bone/emotion icons from a step's
+ * `currencyUsed` or `omenUsed` string, preserving the exact item name in `label`.
  */
 export function resolveCraftingCurrencyIcons(text: string): ResolvedCurrencyIcon[] {
   if (!text.trim()) return [];
 
-  // Split combinations like "Blacksmith's Whetstone + Artificer's Orb" or "Regal Orb (o Greater Essence)"
+  // Split combinations like "Blacksmith's Whetstone + Artificer's Orb"
   const parts = text
     .split(/\+|\bo\b|\(|\)/i)
     .map((p) => p.trim())
     .filter(Boolean);
 
   const resolved: ResolvedCurrencyIcon[] = [];
-  const seenUrls = new Set<string>();
+  const seenKeys = new Set<string>();
 
   for (const part of parts) {
     const match = CURRENCY_PATTERNS.find((entry) => entry.pattern.test(part));
     if (!match) continue;
-    const key = match.iconUrl ?? match.label;
-    if (seenUrls.has(key)) continue;
-    seenUrls.add(key);
+    const key = `${match.kind}::${part.toLowerCase()}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
     resolved.push({
       label: part,
       iconUrl: match.iconUrl,
