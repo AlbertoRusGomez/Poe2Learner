@@ -67,6 +67,7 @@ import {
   type AppliedEquipmentDiff,
   type AppliedSkillDiff,
 } from '@/core/optimizer/buildPatcher';
+import { computeBuildConstraints } from '@/core/optimizer/buildConstraints';
 import {
   estimateBuildDpsImpact,
   estimateSkillDpsDelta,
@@ -1182,6 +1183,11 @@ export function AiAnalysisPanel({
     [activeWeaponSet, build]
   );
 
+  const buildConstraints = useMemo(
+    () => computeBuildConstraints(build, activeWeaponSet, cachedTree),
+    [activeWeaponSet, build, cachedTree]
+  );
+
   // Always run the deterministic anti-hallucination validator on both fresh and cached reports.
   const report = useMemo(() => {
     if (!rawReport) return null;
@@ -1474,7 +1480,8 @@ export function AiAnalysisPanel({
         gemsAnalysis,
         activeWeaponSet,
         selectedPreferences,
-        customGoal
+        customGoal,
+        cachedTree
       );
 
       const result = await runAiAnalysis({
@@ -1510,7 +1517,8 @@ export function AiAnalysisPanel({
       build,
       activeWeaponSet,
       userQuestion,
-      assistantReply
+      assistantReply,
+      cachedTree
     );
 
     const groundedSummary: AiAnalysisReport['groundedContextSummary'] = {
@@ -1943,6 +1951,7 @@ export function AiAnalysisPanel({
                 onOpenSettings={onOpenSettings}
                 onApplyToReport={handleApplyChatToReport}
                 onSwitchToReport={() => setSubTab('report')}
+                treeData={cachedTree}
               />
             )}
 
@@ -1992,6 +2001,47 @@ export function AiAnalysisPanel({
                   <p className="mt-2 text-sm leading-relaxed text-zinc-200">
                     {report.executiveSummary}
                   </p>
+
+                  {/* Grounded PoE2 constraints strip (Spirit, STR/DEX/INT, item-granted skills) */}
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span
+                      title={
+                        buildConstraints.spirit.spiritSkills.length > 0
+                          ? `Gemas de Spirit: ${buildConstraints.spirit.spiritSkills.map((s) => s.name).join(', ')}`
+                          : 'Sin gemas de Spirit detectadas'
+                      }
+                      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono ${
+                        buildConstraints.spirit.unreserved !== null && buildConstraints.spirit.unreserved <= 15
+                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                          : 'border-cyan-500/35 bg-cyan-500/10 text-cyan-200'
+                      }`}
+                    >
+                      Spirit:{' '}
+                      {buildConstraints.spirit.unreserved !== null
+                        ? `${buildConstraints.spirit.unreserved}/${buildConstraints.spirit.total} libre`
+                        : `~${buildConstraints.spirit.total} total · ${buildConstraints.spirit.spiritSkills.length} gema(s)`}
+                    </span>
+                    <span
+                      title={`Atributos (${buildConstraints.attributes.source})`}
+                      className="inline-flex items-center gap-1 rounded border border-poe-border bg-poe-bg px-2 py-0.5 font-mono text-zinc-300"
+                    >
+                      STR {buildConstraints.attributes.str}
+                      {buildConstraints.attributes.reqStr !== null ? `/${buildConstraints.attributes.reqStr}` : ''}
+                      {' · '}DEX {buildConstraints.attributes.dex}
+                      {buildConstraints.attributes.reqDex !== null ? `/${buildConstraints.attributes.reqDex}` : ''}
+                      {' · '}INT {buildConstraints.attributes.int}
+                      {buildConstraints.attributes.reqInt !== null ? `/${buildConstraints.attributes.reqInt}` : ''}
+                    </span>
+                    {buildConstraints.itemGrantedSkills.length > 0 && (
+                      <span
+                        title={`Skills innatas de equipo: ${buildConstraints.itemGrantedSkills.map((g) => `${g.skillName} (${g.itemName})`).join(', ')}`}
+                        className="inline-flex items-center gap-1 rounded border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-amber-200"
+                      >
+                        {buildConstraints.itemGrantedSkills.length} innata(s) de equipo:{' '}
+                        {buildConstraints.itemGrantedSkills.map((g) => g.skillName).join(', ')}
+                      </span>
+                    )}
+                  </div>
 
                   {dpsImpact && (
                     <div

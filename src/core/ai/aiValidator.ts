@@ -12,6 +12,12 @@ import {
 } from '../../types/build';
 import { isTwoHandedWeapon } from '../optimizer/buildAnalyzer';
 import {
+  computeBuildConstraints,
+  isSpiritGemName,
+  parseAttributeDeltaFromText,
+  parseFlatSpiritFromText,
+} from '../optimizer/buildConstraints';
+import {
   getDisconnectedAllocatedNodeIds,
   getNodePreferenceConflicts,
 } from '../optimizer/passiveTreePlanner';
@@ -151,6 +157,14 @@ export function validateAiReport(
 ): { report: AiAnalysisReport; summary: AiValidationSummary } {
   const effectivePrefs = preferences ?? report.preferences ?? [];
   const equipment = getEquipmentForWeaponSet(build, weaponSet);
+  const constraints = computeBuildConstraints(build, weaponSet, treeData);
+  const spiritBySlot = new Map<EquipmentSlot, number>();
+  for (const sc of constraints.spirit.gearContributors) {
+    if (sc.slot !== 'jewel') {
+      spiritBySlot.set(sc.slot, (spiritBySlot.get(sc.slot) ?? 0) + sc.amount);
+    }
+  }
+  const equippedSkillNamesLower = new Set(build.skills.map((s) => s.name.trim().toLowerCase()));
   let filteredCount = 0;
   let flaggedCount = 0;
 
@@ -196,8 +210,10 @@ export function validateAiReport(
     )
   );
 
-  // 1. Validate equipment recommendations
+  // 1. Validate equipment recommendations (and deduplicate to max 1 entry per slot)
   const equipmentRecommendations: AiRecommendation[] = [];
+  const seenEquipmentSlots = new Set<EquipmentSlot>();
+  const replacedEquipmentSlots = new Set<EquipmentSlot>();
   for (const rec of report.equipmentRecommendations) {
     const warnings: string[] = [];
     const slot =
@@ -207,6 +223,18 @@ export function validateAiReport(
         return item && rec.target?.toLowerCase().includes(item.name.toLowerCase());
       }) ??
       null;
+
+    // Deduplicate conflicting recommendations targeting the same equipment slot
+    if (slot) {
+      if (seenEquipmentSlots.has(slot)) {
+        filteredCount += 1;
+        continue;
+      }
+      seenEquipmentSlots.add(slot);
+      if (/\b(cambiar|reemplazar|sustituir|replace|swap|craftear|craft)\b/i.test(`${rec.title} ${rec.recommendedChange}`)) {
+        replacedEquipmentSlots.add(slot);
+      }
+    }
 
     // Filter impossible off-hand weapon/shield/focus suggestions when wielding a 2H weapon
     if (offHandBlockedByTwoHand) {
@@ -267,6 +295,73 @@ export function validateAiReport(
         warnings.push(
           'Sapphire Ring da Cold Resistance; la base implícita de Chaos Resistance es Amethyst Ring.'
         );
+      }
+
+      // Check Spirit loss when replacing an item that provides +Spirit
+      const lostSpirit = spiritBySlot.get(slot) ?? 0;
+      if (
+        item &&
+        lostSpirit > 0 &&
+        /\b(cambiar|reemplazar|sustituir|replace|swap)\b/i.test(`${rec.title} ${rec.recommendedChange}`)
+      ) {
+        const structuredDiff = report.proposedChanges?.equipmentChanges.find((c) => c.slot === slot);
+        const addedSpiritInDiff = structuredDiff
+          ? [...structuredDiff.addPrefixes, ...structuredDiff.addSuffixes, ...structuredDiff.addRunes]
+              .reduce((sum, line) => sum + parseFlatSpiritFromText(line), 0)
+          : 0;
+        const mentionsSpirit = /\b(?:spirit|esp[íi]ritu)\b/i.test(rec.recommendedChange);
+        if (addedSpiritInDiff < lostSpirit && !mentionsSpirit) {
+          warnings.push(
+            `${item.name} aporta +${lostSpirit} Spirit. Al cambiarlo sin compensar Spirit podrías quedarte sin margen para tus gemas de reserva.`
+          );
+        }
+      }
+
+      // Check STR/DEX/INT attribute loss when replacing gear
+      const slotAttrs = constraints.attributes.bySlot[slot];
+      if (
+        item &&
+        slotAttrs &&
+        /\b(cambiar|reemplazar|sustituir|replace|swap)\b/i.test(`${rec.title} ${rec.recommendedChange}`)
+      ) {
+        const structuredDiff = report.proposedChanges?.equipmentChanges.find((c) => c.slot === slot);
+        const addedAttrs = { str: 0, dex: 0, int: 0 };
+        if (structuredDiff) {
+          for (const line of [...structuredDiff.addPrefixes, ...structuredDiff.addSuffixes, ...structuredDiff.addRunes]) {
+            const d = parseAttributeDeltaFromText(line);
+            addedAttrs.str += d.str;
+            addedAttrs.dex += d.dex;
+            addedAttrs.int += d.int;
+          }
+        }
+        const textAttrMention = {
+          str: /\b(?:strength|fuerza|str)\b/i.test(rec.recommendedChange),
+          dex: /\b(?:dexterity|destreza|dex)\b/i.test(rec.recommendedChange),
+          int: /\b(?:intelligence|inteligencia|int)\b/i.test(rec.recommendedChange),
+        };
+        const lostParts: string[] = [];
+        const checks: Array<['str' | 'dex' | 'int', string, number | null, number | null]> = [
+          ['str', 'STR', constraints.attributes.reqStr, constraints.attributes.slackStr],
+          ['dex', 'DEX', constraints.attributes.reqDex, constraints.attributes.slackDex],
+          ['int', 'INT', constraints.attributes.reqInt, constraints.attributes.slackInt],
+        ];
+        for (const [k, label, req, slack] of checks) {
+          const loss = slotAttrs[k] - addedAttrs[k];
+          if (loss <= 0 || textAttrMention[k]) continue;
+          const tight = slack !== null ? slack - loss < 10 : loss >= 18;
+          if (tight) {
+            lostParts.push(
+              req !== null && slack !== null
+                ? `-${loss} ${label} (margen actual ${slack >= 0 ? `+${slack}` : slack})`
+                : `-${loss} ${label}`
+            );
+          }
+        }
+        if (lostParts.length > 0) {
+          warnings.push(
+            `${item.name} aporta atributos clave (${lostParts.join(', ')}). Compénsalos en otra pieza o nodos del árbol para no romper requisitos de equipo/gemas.`
+          );
+        }
       }
     }
 
@@ -365,6 +460,85 @@ export function validateAiReport(
     }
 
     const warnings: string[] = [];
+    const recTextLower = combinedText.toLowerCase();
+
+    // Check item-granted / innate skills: cannot remove without also replacing the granting item
+    const proposesRemoving =
+      /\b(quit(?:a|ar)|retir(?:a|ar)|elimin(?:a|ar)|desactiv(?:a|ar)|sustituy(?:e|r)|reemplaz(?:a|ar)|remove|drop|disable|replace)\b/i.test(
+        combinedText
+      );
+    for (const granted of constraints.itemGrantedSkills) {
+      const skillLower = granted.skillName.trim().toLowerCase();
+      if (!skillLower || !recTextLower.includes(skillLower)) continue;
+      if (!proposesRemoving) continue;
+      const itemReplacedInReport =
+        replacedEquipmentSlots.has(granted.slot) ||
+        Boolean(
+          report.proposedChanges?.equipmentChanges.some(
+            (c) => c.slot === granted.slot && c.action === 'replace'
+          )
+        );
+      if (!itemReplacedInReport) {
+        warnings.push(
+          `"${granted.skillName}" es una habilidad innata otorgada por ${granted.itemName} (${granted.slot}). No puedes quitarla sin cambiar o sustituir ese objeto.`
+        );
+        break;
+      }
+    }
+
+    // Check Spirit budget when suggesting adding a new Spirit / Meta gem
+    const proposesAddingNewGem =
+      /\b(añad(?:e|ir)|agreg(?:a|ar)|equip(?:a|ar)|coloc(?:a|ar)|pon(?:er)?|add|use)\b/i.test(
+        combinedText
+      );
+    const mentionsFreeingSpirit =
+      /\b(libera(?:r)?|quit(?:a|ar)|retir(?:a|ar)|desactiv(?:a|ar)|reemplaz(?:a|ar)|sustituy(?:e|r)|swap|free|remove|replace)\b[^.;,\n]{0,45}\b(?:spirit|esp[íi]ritu|herald|ghost dance|charge infusion|cast on|aura|buff)\b/i.test(
+        combinedText
+      ) || /\+\s*\d+\s*(?:to\s+|de\s+)?(?:spirit|esp[íi]ritu)\b/i.test(combinedText);
+    const spiritTight =
+      constraints.spirit.unreserved !== null
+        ? constraints.spirit.unreserved <= 15
+        : constraints.spirit.spiritSkills.length >= 2;
+    if (proposesAddingNewGem && spiritTight && !mentionsFreeingSpirit) {
+      const SPIRIT_CANDIDATES = [
+        'cast on critical',
+        'cast on elemental ailment',
+        'cast on block',
+        'cast on dodge',
+        'cast on charm use',
+        'cast on melee kill',
+        'cast on melee stun',
+        'cast on minion death',
+        'herald of ice',
+        'herald of thunder',
+        'herald of ash',
+        'ghost dance',
+        'charge infusion',
+        'archmage',
+        'blasphemy',
+        'blink',
+        'arctic armour',
+        'combat frenzy',
+        'berserk',
+      ];
+      const addedSpiritGem = SPIRIT_CANDIDATES.find(
+        (g) =>
+          recTextLower.includes(g) &&
+          !equippedSkillNamesLower.has(g) &&
+          isSpiritGemName(g)
+      );
+      if (addedSpiritGem) {
+        const displayGemName = addedSpiritGem.replace(/\b[a-z]/g, (ch) => ch.toUpperCase()).replace(/\b(On|Of|The)\b/g, (w) => w.toLowerCase());
+        const marginText =
+          constraints.spirit.unreserved !== null
+            ? `tienes ${constraints.spirit.unreserved} libre de ${constraints.spirit.total} Spirit`
+            : `tienes ${constraints.spirit.spiritSkills.length} gemas de Spirit activas (~${constraints.spirit.total} total sin reserva exportada)`;
+        warnings.push(
+          `Presupuesto de Spirit ajustado: ${marginText}. Para usar "${displayGemName}", libera Spirit quitando otra gema de reserva o añade +Spirit en equipo.`
+        );
+      }
+    }
+
     if (
       /como\s+soporte\s+de\s+ice\s+nova|soporte\s+cold\s+snap|cold\s+snap\s*\([^)]*\)\s+como\s+soporte/i.test(
         combinedText
@@ -412,22 +586,26 @@ export function validateAiReport(
     );
   }
 
-  const summary: AiValidationSummary = {
-    checked: true,
-    filteredCount,
-    flaggedCount,
-    usedGggTree,
-  };
-
-  let sanitizedProposed =
-    offHandBlockedByTwoHand && report.proposedChanges
-      ? {
-          ...report.proposedChanges,
-          equipmentChanges: report.proposedChanges.equipmentChanges.filter(
-            (c) => c.slot !== 'weapon2'
-          ),
-        }
-      : report.proposedChanges;
+  let sanitizedProposed = report.proposedChanges;
+  if (sanitizedProposed) {
+    const seenChangeSlots = new Set<EquipmentSlot>();
+    const dedupedEquipChanges = sanitizedProposed.equipmentChanges.filter((c) => {
+      if (offHandBlockedByTwoHand && c.slot === 'weapon2') {
+        filteredCount += 1;
+        return false;
+      }
+      if (seenChangeSlots.has(c.slot)) {
+        filteredCount += 1;
+        return false;
+      }
+      seenChangeSlots.add(c.slot);
+      return true;
+    });
+    sanitizedProposed = {
+      ...sanitizedProposed,
+      equipmentChanges: dedupedEquipChanges,
+    };
+  }
 
   if (
     sanitizedProposed?.passiveTreeChanges &&
@@ -471,6 +649,13 @@ export function validateAiReport(
       };
     }
   }
+
+  const summary: AiValidationSummary = {
+    checked: true,
+    filteredCount,
+    flaggedCount,
+    usedGggTree,
+  };
 
   return {
     report: {

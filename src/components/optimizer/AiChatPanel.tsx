@@ -12,6 +12,7 @@ import {
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { sendAiChatMessage, transcribeAudioForChat } from '@/core/ai/aiService';
 import { buildAiChatSystemPrompt } from '@/core/ai/buildDossier';
+import type { PassiveTreeData } from '@/core/passive-tree/treeData';
 import type {
   ActiveWeaponSet,
   AiAnalysisReport,
@@ -32,6 +33,7 @@ interface AiChatPanelProps {
   onOpenSettings: () => void;
   onApplyToReport?: (userQuestion: string, assistantReply: string) => Promise<string>;
   onSwitchToReport?: () => void;
+  treeData?: PassiveTreeData | null;
 }
 
 const QUICK_PROMPTS = [
@@ -193,6 +195,7 @@ export function AiChatPanel({
   onOpenSettings,
   onApplyToReport,
   onSwitchToReport,
+  treeData,
 }: AiChatPanelProps) {
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -496,7 +499,8 @@ export function AiChatPanel({
         build,
         activeWeaponSet,
         report,
-        preferences
+        preferences,
+        treeData
       );
       const res = await sendAiChatMessage({
         provider,

@@ -123,6 +123,8 @@ function parseItemBlock(rawText: string, itemId: string, slot: EquipmentSlot): E
   let hasImplicitsHeader = false;
   let afterImplicitsHeader = false;
   let maxRuneSockets: number | undefined;
+  let spirit: number | undefined;
+  const grantedSkills: string[] = [];
   const runes: SocketedRune[] = [];
   const modLines: string[] = [];
 
@@ -132,6 +134,11 @@ function parseItemBlock(rawText: string, itemId: string, slot: EquipmentSlot): E
     if (/^Item Level:\s*(\d+)/i.test(line)) {
       const m = line.match(/(\d+)/);
       if (m) ilvl = Math.max(1, Number(m[1]));
+      continue;
+    }
+    if (/^Spirit:\s*(\d+)/i.test(line)) {
+      const m = line.match(/(\d+)/);
+      if (m && Number(m[1]) > 0) spirit = Number(m[1]);
       continue;
     }
     if (/^Sockets:\s*(.+)/i.test(line)) {
@@ -163,6 +170,15 @@ function parseItemBlock(rawText: string, itemId: string, slot: EquipmentSlot): E
 
     const cleaned = stripPobTags(line);
     if (!cleaned) continue;
+    const grantsMatch = cleaned.match(
+      /^Grants\s+(?:Level\s+\d+\s+)?(.+?)(?:\s+Skill)?$/i
+    );
+    if (grantsMatch?.[1]) {
+      const gName = grantsMatch[1].trim();
+      if (gName && !grantedSkills.some((s) => s.toLowerCase() === gName.toLowerCase())) {
+        grantedSkills.push(gName);
+      }
+    }
     modLines.push(cleaned);
   }
 
@@ -197,6 +213,8 @@ function parseItemBlock(rawText: string, itemId: string, slot: EquipmentSlot): E
     slot,
     ...(maxRuneSockets !== undefined ? { maxRuneSockets } : {}),
     ...(runes.length > 0 ? { runes } : {}),
+    ...(spirit !== undefined ? { spirit } : {}),
+    ...(grantedSkills.length > 0 ? { grantedSkills } : {}),
     implicits,
     prefixes,
     suffixes,
@@ -386,6 +404,7 @@ export function parsePob2XmlToBuild(xml: string, fallbackName = 'PoB2 Build'): C
   };
   const set2: WeaponSetEquipment = {};
   const jewels: Record<number, SocketedJewel> = {};
+  const itemIdToEquipped = new Map<string, { slot: EquipmentSlot; name: string }>();
 
   const activeItemSetId = getAttr(itemsOpenTag, 'activeItemSet') ?? '1';
   const itemSetMatch =
@@ -427,6 +446,7 @@ export function parsePob2XmlToBuild(xml: string, fallbackName = 'PoB2 Build'): C
     } else {
       equipment[mapped.slot] = item;
     }
+    itemIdToEquipped.set(itemId, { slot: mapped.slot, name: item.name });
   }
 
   // Also parse <Socket nodeId="..." itemId="..."/> inside <Tree><Spec>
@@ -463,6 +483,27 @@ export function parsePob2XmlToBuild(xml: string, fallbackName = 'PoB2 Build'): C
   for (const skillMatch of skillSetContent.matchAll(/<Skill\b([^>]*)>([\s\S]*?)<\/Skill>/gi)) {
     const skillOpenAttrs = skillMatch[1];
     if (getAttr(skillOpenAttrs, 'enabled') === 'false') continue;
+    const rawSource = (getAttr(skillOpenAttrs, 'source') ?? '').trim();
+    let grantedBySlot: EquipmentSlot | undefined;
+    let grantedByItem: string | undefined;
+    if (/^Item:/i.test(rawSource)) {
+      const parts = rawSource.split(':');
+      const srcItemId = parts[1]?.trim();
+      const srcItemName = parts.slice(2).join(':').trim();
+      const mappedItem = srcItemId ? itemIdToEquipped.get(srcItemId) : undefined;
+      if (mappedItem) {
+        grantedBySlot = mappedItem.slot;
+        grantedByItem = mappedItem.name;
+      } else if (srcItemName) {
+        grantedByItem = srcItemName;
+        for (const [slotKey, eq] of Object.entries(equipment)) {
+          if (eq && eq.name.toLowerCase() === srcItemName.toLowerCase()) {
+            grantedBySlot = slotKey as EquipmentSlot;
+            break;
+          }
+        }
+      }
+    }
     const inner = skillMatch[2];
     const gemTags = Array.from(inner.matchAll(/<Gem\b([^>]*)\/?>/gi)).map((g) => g[0]);
     const enabledGems = gemTags.filter((g) => getAttr(g, 'enabled') !== 'false');
@@ -496,10 +537,14 @@ export function parsePob2XmlToBuild(xml: string, fallbackName = 'PoB2 Build'): C
         ? Math.max(0, Math.min(20, Math.round(Number(rawQuality))))
         : undefined;
 
+    const isSpiritSkill = resolveGemIcon(activeName)?.kind === 'spirit' || undefined;
     const candidate: SkillGroup = {
       name: activeName,
       level: gemLevel,
       ...(quality !== undefined ? { quality } : {}),
+      ...(grantedBySlot ? { grantedBySlot } : {}),
+      ...(grantedByItem ? { grantedByItem } : {}),
+      ...(isSpiritSkill ? { isSpiritSkill: true } : {}),
       supports: Array.from(
         new Set(supportNames.filter((s) => s.toLowerCase() !== activeName.toLowerCase()))
       ),
@@ -516,7 +561,19 @@ export function parsePob2XmlToBuild(xml: string, fallbackName = 'PoB2 Build'): C
       const existingScore =
         existing.supports.length * 100 + existing.level * 5 + (existing.quality ?? 0);
       if (candidateScore > existingScore) {
-        skillsByName.set(key, candidate);
+        skillsByName.set(key, {
+          ...candidate,
+          grantedBySlot: candidate.grantedBySlot ?? existing.grantedBySlot,
+          grantedByItem: candidate.grantedByItem ?? existing.grantedByItem,
+          isSpiritSkill: candidate.isSpiritSkill ?? existing.isSpiritSkill,
+        });
+      } else if (!existing.grantedByItem && candidate.grantedByItem) {
+        skillsByName.set(key, {
+          ...existing,
+          grantedBySlot: existing.grantedBySlot ?? candidate.grantedBySlot,
+          grantedByItem: candidate.grantedByItem,
+          isSpiritSkill: existing.isSpiritSkill ?? candidate.isSpiritSkill,
+        });
       }
     }
   }

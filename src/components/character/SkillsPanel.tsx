@@ -5,6 +5,7 @@ import {
   PassiveTreePreview,
 } from '@/components/passive-tree/PassiveTreePreview';
 import { estimateSkillDpsMap } from '@/core/optimizer/dpsEstimator';
+import { computeBuildConstraints, isSpiritGemName } from '@/core/optimizer/buildConstraints';
 import { exportBuildToPoB2Xml } from '@/core/pob2/pob2XmlExporter';
 import { useBuildStore } from '@/store/useBuildStore';
 import type { CharacterBuild } from '@/types';
@@ -58,6 +59,18 @@ export function SkillsPanel({
   const skillDpsMap = useMemo(
     () => estimateSkillDpsMap(build, pob2SkillDps),
     [build, pob2SkillDps]
+  );
+
+  const constraints = useMemo(
+    () => computeBuildConstraints(build, activeWeaponSet),
+    [activeWeaponSet, build]
+  );
+  const grantedBySkillLower = useMemo(
+    () =>
+      new Map(
+        constraints.itemGrantedSkills.map((g) => [g.skillName.trim().toLowerCase(), g])
+      ),
+    [constraints.itemGrantedSkills]
   );
 
   const hasPoB2 = Boolean(pob2SkillDps && Object.keys(pob2SkillDps).length > 0);
@@ -115,6 +128,8 @@ export function SkillsPanel({
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
             {uniqueSkills.map((skill, idx) => {
               const dpsEntry = skillDpsMap[skill.name];
+              const grantedInfo = grantedBySkillLower.get(skill.name.trim().toLowerCase());
+              const isSpirit = skill.isSpiritSkill || isSpiritGemName(skill.name);
               return (
                 <div
                   key={`${skill.name}-${idx}`}
@@ -123,17 +138,36 @@ export function SkillsPanel({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2.5">
                       <GemIcon name={skill.name} explicitUrl={skill.icon} size="md" />
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-sm font-semibold leading-none text-zinc-100">
-                          {skill.name}
-                        </span>
-                        <span className="inline-flex shrink-0 items-center rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] leading-none text-poe-goldBright">
-                          Lv {skill.level}
-                        </span>
-                        {skill.quality !== undefined && (
-                          <span className="inline-flex shrink-0 items-center rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] leading-none text-sky-300">
-                            Q{skill.quality}%
+                      <div className="min-w-0">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold leading-none text-zinc-100">
+                            {skill.name}
                           </span>
+                          <span className="inline-flex shrink-0 items-center rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] leading-none text-poe-goldBright">
+                            Lv {skill.level}
+                          </span>
+                          {skill.quality !== undefined && (
+                            <span className="inline-flex shrink-0 items-center rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] leading-none text-sky-300">
+                              Q{skill.quality}%
+                            </span>
+                          )}
+                        </div>
+                        {(isSpirit || grantedInfo) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1">
+                            {isSpirit && (
+                              <span className="inline-flex items-center rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-px text-[9px] font-medium uppercase tracking-wide text-cyan-200">
+                                Spirit
+                              </span>
+                            )}
+                            {grantedInfo && (
+                              <span
+                                title={`Otorgada por ${grantedInfo.itemName} (${grantedInfo.slot}). No se puede quitar sin cambiar ese objeto.`}
+                                className="inline-flex items-center rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-px text-[9px] font-medium text-amber-200"
+                              >
+                                Innata: {grantedInfo.itemName}
+                              </span>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>

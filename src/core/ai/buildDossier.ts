@@ -20,6 +20,12 @@ import {
   type EquipmentSlot,
 } from '../../types/build';
 import type { ItemRarity } from '../../types/item';
+import {
+  computeBuildConstraints,
+  formatConstraintsForPrompt,
+  isSpiritGemName,
+} from '../optimizer/buildConstraints';
+import type { PassiveTreeData } from '../passive-tree/treeData';
 import { getEquipmentForWeaponSet } from '../stats/statsCalculator';
 
 import type {
@@ -41,6 +47,14 @@ REGLAS ANTI-ALUCINACIÓN:
   * Soportes reales: "Pinpoint Critical", "Supercritical", "Inexorable Critical", "Concentrated Area", "Magnified Area", "Heft", "Close Combat", "Rapid Attacks", "Rapid Casting", "Elemental Armament", "Cold Mastery", "Cold Penetration".
   * Las resistencias van en equipo/anillos (Amethyst Ring para Caos, NO Sapphire) o runas.
 - NO sugieras valores iguales o peores al actual (ej. botas 20% MS -> recomienda 30-35% MS).
+- MÁXIMO 1 recomendación y 1 entrada en proposedChanges.equipmentChanges por cada slot (elige la mejor opción; PROHIBIDO proponer dos botas o dos anillos distintos para el mismo slot).
+- PRESUPUESTO DE ESPÍRITU ("constraints.spirit"):
+  * Si "unreserved" es bajo/0 (o ya hay varias gemas de Spirit activas y no hay margen confirmado), PROHIBIDO recomendar añadir otra gema de Spirit / Meta-gem (Cast on Critical, Cast on Elemental Ailment, Herald, Ghost Dance, Charge Infusion, Archmage, Blasphemy, Blink, etc.) sin quitar otra gema de Spirit o añadir +Spirit en equipo/árbol.
+  * Si una pieza del equipo aporta "+Spirit" ("constraints.spirit.gearContributors"), NO la reemplaces sin compensar ese Spirit en otra pieza o ajustar gemas de Spirit.
+- HABILIDADES INNATAS DE EQUIPO ("constraints.itemGrantedSkills"):
+  * Si una habilidad tiene "grantedBy" (viene otorgada por un amuleto, arma u otra pieza equipada), PROHIBIDO recomendar quitarla, desactivarla o sustituirla sin recomendar explícitamente reemplazar TAMBIÉN esa pieza exacta de equipo.
+- REQUISITOS DE ATRIBUTOS STR / DEX / INT ("constraints.attributes"):
+  * Comprueba siempre los atributos actuales, los requisitos ("reqStr/reqDex/reqInt") y el aporte de cada pieza ("bySlot") antes de sugerir cambios. Si al reemplazar una pieza o nodo se pierde Fuerza, Destreza o Inteligencia con poco margen, indica cómo compensarlo en otra pieza o nodos de atributo del árbol para no romper requisitos de equipo/gemas.
 - Si recomiendas CRAFTEAR una mejora, usa mecánicas REALES y NOMBRES EXACTOS de PoE2 1.0 (nunca digas solo "Essence", "Omen" o "Catalyst"):
   * Greater Essence of ... (suben Mágico -> Raro; NO existe Essence de Movement Speed). Perfect Essence of ... (sobre Raro, sustituyen 1 mod aleatorio por un signature mod: Battle, Abrasion, Ice, Haste, the Body, Seeking, the Infinite, Enhancement).
   * Abyssal Desecration (Well of Souls): Preserved/Ancient Jawbone (arma/quiver), Rib (armadura), Collarbone (joyería) + Omen of Sinistral/Dextral Necromancy, Omen of Abyssal Echoes, y Omen of Light + Orb of Annulment para limpiar solo el mod Desecrated.
@@ -72,9 +86,20 @@ export function buildAiAnalysisPrompt(
   gemsAnalysis: GemsAnalysis,
   weaponSet: ActiveWeaponSet,
   preferences: AiOptimizationPreference[] = [],
-  customGoal = ''
+  customGoal = '',
+  treeData?: PassiveTreeData | null
 ): BuiltAiPromptPayload {
   const equipment = getEquipmentForWeaponSet(build, weaponSet);
+  const constraints = computeBuildConstraints(build, weaponSet, treeData);
+  const grantedBySkillName = new Map(
+    constraints.itemGrantedSkills.map((g) => [g.skillName.trim().toLowerCase(), g])
+  );
+  const spiritBySlot = new Map<string, number>();
+  for (const sc of constraints.spirit.gearContributors) {
+    if (sc.slot !== 'jewel') {
+      spiritBySlot.set(sc.slot, (spiritBySlot.get(sc.slot) ?? 0) + sc.amount);
+    }
+  }
 
   const equipmentSummary = equipmentAnalysis.slots
     .filter((slotEntry) => !slotEntry.isTwoHandOccupied)
@@ -86,6 +111,11 @@ export function buildAiAnalysisPrompt(
       if (!item) {
         return { slot: slotEntry.slot, empty: true, score: 0 };
       }
+      const slotSpirit = spiritBySlot.get(slotEntry.slot);
+      const slotAttrs = constraints.attributes.bySlot[slotEntry.slot];
+      const slotGranted = constraints.itemGrantedSkills
+        .filter((g) => g.slot === slotEntry.slot)
+        .map((g) => g.skillName);
       return {
         slot: slotEntry.slot,
         score: slotEntry.score,
@@ -93,6 +123,17 @@ export function buildAiAnalysisPrompt(
         base: item.baseType,
         rarity: item.rarity,
         ilvl: item.ilvl,
+        ...(slotSpirit ? { spirit: slotSpirit } : {}),
+        ...(slotAttrs
+          ? {
+              attrs: {
+                ...(slotAttrs.str ? { str: slotAttrs.str } : {}),
+                ...(slotAttrs.dex ? { dex: slotAttrs.dex } : {}),
+                ...(slotAttrs.int ? { int: slotAttrs.int } : {}),
+              },
+            }
+          : {}),
+        ...(slotGranted.length > 0 ? { grantsSkills: slotGranted } : {}),
         ...(item.rarity !== 'unique'
           ? {
               affixCap: `${item.prefixes.length}/3P ${item.suffixes.length}/3S (${
@@ -158,6 +199,35 @@ export function buildAiAnalysisPrompt(
       },
     },
     alerts: equipmentAnalysis.globalAlerts.map((a) => a.title),
+    constraints: {
+      spirit: {
+        total: constraints.spirit.total,
+        reserved: constraints.spirit.reserved,
+        unreserved: constraints.spirit.unreserved,
+        source: constraints.spirit.source,
+        activeSpiritSkills: constraints.spirit.spiritSkills.map((s) => s.name),
+        gearContributors: constraints.spirit.gearContributors.map(
+          (g) => `${g.slot}:${g.itemName}(+${g.amount})`
+        ),
+      },
+      attributes: {
+        str: constraints.attributes.str,
+        dex: constraints.attributes.dex,
+        int: constraints.attributes.int,
+        reqStr: constraints.attributes.reqStr,
+        reqDex: constraints.attributes.reqDex,
+        reqInt: constraints.attributes.reqInt,
+        slackStr: constraints.attributes.slackStr,
+        slackDex: constraints.attributes.slackDex,
+        slackInt: constraints.attributes.slackInt,
+        source: constraints.attributes.source,
+      },
+      itemGrantedSkills: constraints.itemGrantedSkills.map((g) => ({
+        skill: g.skillName,
+        slot: g.slot,
+        item: g.itemName,
+      })),
+    },
     gear: equipmentSummary,
     tree: {
       score: passiveAnalysis.score,
@@ -185,12 +255,18 @@ export function buildAiAnalysisPrompt(
       })),
       issues: passiveAnalysis.issues.map((i) => i.title),
     },
-    skills: build.skills.map((s) => ({
-      name: s.name,
-      lv: s.level,
-      quality: s.quality ?? null,
-      equipped: s.supports,
-    })),
+    skills: build.skills.map((s) => {
+      const granted = grantedBySkillName.get(s.name.trim().toLowerCase());
+      const spiritGem = s.isSpiritSkill || isSpiritGemName(s.name);
+      return {
+        name: s.name,
+        lv: s.level,
+        quality: s.quality ?? null,
+        ...(spiritGem ? { spiritGem: true } : {}),
+        ...(granted ? { grantedBy: `${granted.slot}:${granted.itemName}` } : {}),
+        equipped: s.supports,
+      };
+    }),
   };
 
   return {
@@ -537,13 +613,18 @@ export function buildAiChatSystemPrompt(
   build: CharacterBuild,
   weaponSet: ActiveWeaponSet,
   report: AiAnalysisReport | null,
-  preferences: AiOptimizationPreference[]
+  preferences: AiOptimizationPreference[],
+  treeData?: PassiveTreeData | null
 ): string {
   const prefLabels = preferences
     .map((id) => AI_PREFERENCE_OPTIONS.find((opt) => opt.id === id)?.label ?? id)
     .join(', ');
 
   const equipment = getEquipmentForWeaponSet(build, weaponSet);
+  const constraints = computeBuildConstraints(build, weaponSet, treeData);
+  const grantedBySkillName = new Map(
+    constraints.itemGrantedSkills.map((g) => [g.skillName.trim().toLowerCase(), g])
+  );
   const gearLines = EQUIPMENT_SLOTS.map((slot) => {
     const item = equipment[slot];
     if (!item) return `- ${slot}: vacío`;
@@ -551,11 +632,16 @@ export function buildAiChatSystemPrompt(
   }).join('\n');
 
   const skillLines = build.skills
-    .map(
-      (s) =>
-        `- ${s.name} Lv${s.level}${s.quality !== undefined ? ` Q${s.quality}%` : ' (calidad no reg.)'}: [${s.supports.join(', ')}]`
-    )
+    .map((s) => {
+      const granted = grantedBySkillName.get(s.name.trim().toLowerCase());
+      const tags: string[] = [];
+      if (s.isSpiritSkill || isSpiritGemName(s.name)) tags.push('SPIRIT');
+      if (granted) tags.push(`INNATA de ${granted.slot}:${granted.itemName}`);
+      return `- ${s.name} Lv${s.level}${s.quality !== undefined ? ` Q${s.quality}%` : ' (calidad no reg.)'}${tags.length ? ` [${tags.join(' | ')}]` : ''}: [${s.supports.join(', ')}]`;
+    })
     .join('\n');
+
+  const constraintsText = formatConstraintsForPrompt(constraints);
 
   return `Eres un coach experto en Path of Exile 2 (PoE2). Responde SIEMPRE en español, de forma concisa, práctica y directa (máximo ~200 palabras salvo que el usuario pida más detalle).
 Usa únicamente mecánicas reales de PoE2:
@@ -565,6 +651,10 @@ Usa únicamente mecánicas reales de PoE2:
 - Para triggers en PoE2 usa ÚNICAMENTE los nombres EXACTOS reales: Cast on Critical, Cast on Elemental Ailment, Cast on Block, Cast on Charm Use, Cast on Dodge, Cast on Melee Kill, Cast on Melee Stun, Cast on Minion Death, Curse on Block.
 - Mecánica Meta-gems PoE2: cuando uses una Meta-gem (ej. Cast on Critical), la Spell disparada (ej. Ice Nova) se engarza DENTRO de Cast on Critical y las gemas de soporte también se engarzan en Cast on Critical (NO dentro de Ice Nova). NUNCA recomiendes una Spell activa (como Cold Snap / Snap) como gema de soporte.
 - Para soportes usa ÚNICAMENTE nombres REALES de PoE2 (ej. Magnified Area, NO "Increased Area of Effect"; Concentrated Area, NO "Concentrated Effect"; Pinpoint Critical, NO "Increased Critical Hit Chance"; Supercritical, NO "Increased Critical Hit Damage"; Rapid Attacks, NO "Faster Attacks"; Elemental Armament, NO "Elemental Damage with Attacks").
+- MÁXIMO 1 propuesta por slot de equipo (nunca sugieras dos botas/anillos diferentes en la misma respuesta).
+- Respeta el Espíritu (Spirit) disponible: NO sugieras añadir una gema de Spirit / Meta-gem sin liberar otra gema de Spirit o sumar +Spirit en equipo/árbol.
+- NO recomiendes quitar una habilidad marcada como INNATA de equipo sin recomendar reemplazar también la pieza que la otorga.
+- Respeta requisitos de Fuerza, Destreza e Inteligencia (STR/DEX/INT) al sugerir cambiar piezas con atributos o nodos del árbol.
 - Si recomiendas añadir una gema activa nueva, indica explícitamente si va en un hueco libre o qué gema equipada quitar/reemplazar.
 Formato: usa listas limpias con guiones y negritas simples si hace falta; NO uses etiquetas HTML como <br> ni tablas complejas.
 
@@ -572,6 +662,9 @@ Build actual: ${build.name} (Lvl ${build.level} ${build.ascendancy ?? build.clas
 Stats: Life ${build.computedStats.life}, ES ${build.computedStats.energyShield}, Mana ${build.computedStats.mana}, Evasion ${build.computedStats.evasion}, DPS est. ${build.computedStats.dpsEstimate}
 Resistencias: Fire ${build.computedStats.resistances.fire.current}% (+${build.computedStats.resistances.fire.overcap}%), Cold ${build.computedStats.resistances.cold.current}% (+${build.computedStats.resistances.cold.overcap}%), Lightning ${build.computedStats.resistances.lightning.current}% (+${build.computedStats.resistances.lightning.overcap}%), Chaos ${build.computedStats.resistances.chaos.current}%
 Preferencias activas del usuario: ${prefLabels || 'ninguna específica'}
+
+Restricciones reales de la build (Espíritu, Atributos, Skills innatas):
+${constraintsText}
 
 Equipo:
 ${gearLines}
@@ -588,9 +681,11 @@ export function buildChatToReportPatchPrompt(
   build: CharacterBuild,
   weaponSet: ActiveWeaponSet,
   userQuestion: string,
-  assistantReply: string
+  assistantReply: string,
+  treeData?: PassiveTreeData | null
 ): { systemPrompt: string; userPrompt: string } {
   const equipment = getEquipmentForWeaponSet(build, weaponSet);
+  const constraints = computeBuildConstraints(build, weaponSet, treeData);
   const slotList = EQUIPMENT_SLOTS.map((s) => `${s}:${equipment[s]?.name ?? 'vacío'}`).join(', ');
   const skillList = build.skills
     .map((s) => `${s.name}(Lv${s.level},[${s.supports.join('/')}])`)
@@ -602,6 +697,8 @@ PROHIBIDO emitir nombres inexistentes o de PoE1: si el chat mencionó alguno, co
 - "Cast on Damage" / "Cast on Hit" / "Cast when Damage Taken" / "Cast on Freeze/Shock/Ignite" -> "Cast on Elemental Ailment" o "Cast on Critical" (lista real: Cast on Critical, Cast on Elemental Ailment, Cast on Block, Cast on Charm Use, Cast on Dodge, Cast on Melee Kill, Cast on Melee Stun, Cast on Minion Death, Curse on Block).
 - En PoE2, cuando se usa una Meta-gem (Cast on Critical, etc.), los soportes van en la Meta-gem (junto con la Spell disparada), NO en la Spell disparada, y NUNCA pongas una Spell activa (Cold Snap / Snap) como soporte.
 - "Increased Area of Effect" -> "Magnified Area"; "Concentrated Effect" -> "Concentrated Area"; "Increased Critical Hit Chance" -> "Pinpoint Critical"; "Increased Critical Hit Damage" -> "Supercritical"; "Faster Attacks" -> "Rapid Attacks"; "Faster Casting" -> "Rapid Casting".
+- MÁXIMO 1 recomendación y 1 equipmentChange por slot de equipo.
+- Si el consejo añade una gema de Spirit o quita una habilidad innata de equipo, respeta Spirit y reemplaza también la pieza que otorga esa habilidad si aplica.
 - Si recomienda añadir una gema nueva, indica también en recommendedChange si va en hueco libre o qué habilidad actual sustituir.
 - Si recomienda sustituir un objeto completo (action="replace"), rellena SIEMPRE newName, newBaseType (base REAL de PoE2, p. ej. Heavy Belt, Amethyst Ring, Ancestral Tiara), newRarity ("rare"|"unique"|"magic"), addPrefixes y addSuffixes (con mods reales de PoE2, máx 3P/3S); si es un raro genérico, usa la base real como newName en vez de inventar nombres de raros.
 Devuelve ÚNICAMENTE JSON válido (sin markdown):
@@ -611,6 +708,8 @@ Incluye SOLO los cambios que realmente mencione la respuesta del asistente (deja
   const userPrompt = `Build: ${build.name} (${build.ascendancy ?? build.class} Lv${build.level})
 Slots: ${slotList}
 Skills: ${skillList}
+Restricciones:
+${formatConstraintsForPrompt(constraints)}
 
 Pregunta del usuario: ${userQuestion}
 
@@ -674,10 +773,35 @@ export function mergeChatPatchIntoReport(
     groundedContextSummary: meta.groundedContextSummary,
   };
 
-  const eq = dedupeAppend(
-    base.equipmentRecommendations,
-    markChat(patchReport.equipmentRecommendations)
+  const resolveTargetSlot = (target: string | undefined): string | null => {
+    if (!target) return null;
+    const lower = target.toLowerCase();
+    for (const s of EQUIPMENT_SLOTS) {
+      if (lower.includes(s)) return s;
+    }
+    if (lower.includes('helmet') || lower.includes('casco') || lower.includes('tiara')) return 'helm';
+    if (lower.includes('body') || lower.includes('armour') || lower.includes('pechera') || lower.includes('jacket')) return 'body';
+    if (lower.includes('boot') || lower.includes('bota') || lower.includes('shoes')) return 'boots';
+    if (lower.includes('glove') || lower.includes('guante')) return 'gloves';
+    if (lower.includes('belt') || lower.includes('cintur')) return 'belt';
+    if (lower.includes('amulet') || lower.includes('amuleto')) return 'amulet';
+    if (lower.includes('ring 1') || lower.includes('anillo 1')) return 'ring1';
+    if (lower.includes('ring 2') || lower.includes('anillo 2')) return 'ring2';
+    if (lower.includes('main hand') || lower.includes('weapon1')) return 'weapon1';
+    if (lower.includes('off hand') || lower.includes('weapon2')) return 'weapon2';
+    return null;
+  };
+
+  // For equipment: incoming Chat IA recommendation for the same slot replaces the older one
+  const incomingEq = markChat(patchReport.equipmentRecommendations);
+  const incomingEqSlots = new Set(
+    incomingEq.map((r) => resolveTargetSlot(r.target)).filter((v): v is string => Boolean(v))
   );
+  const keptExistingEq = base.equipmentRecommendations.filter((r) => {
+    const s = resolveTargetSlot(r.target);
+    return !s || !incomingEqSlots.has(s);
+  });
+  const eq = dedupeAppend(keptExistingEq, incomingEq);
   const pt = dedupeAppend(
     base.passiveTreeRecommendations,
     markChat(patchReport.passiveTreeRecommendations)
@@ -694,11 +818,16 @@ export function mergeChatPatchIntoReport(
   };
   const incProposed = patchReport.proposedChanges;
 
+  const incomingChangeSlots = new Set(
+    (incProposed?.equipmentChanges ?? []).map((c) => c.slot)
+  );
+  const mergedEquipmentChanges = [
+    ...(incProposed?.equipmentChanges ?? []),
+    ...baseProposed.equipmentChanges.filter((c) => !incomingChangeSlots.has(c.slot)),
+  ];
+
   const mergedProposed: AiProposedChanges = {
-    equipmentChanges: [
-      ...(incProposed?.equipmentChanges ?? []),
-      ...baseProposed.equipmentChanges,
-    ],
+    equipmentChanges: mergedEquipmentChanges,
     skillChanges: [
       ...(incProposed?.skillChanges ?? []),
       ...baseProposed.skillChanges,

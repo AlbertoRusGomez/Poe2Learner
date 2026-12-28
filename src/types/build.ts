@@ -84,6 +84,11 @@ export interface SkillGroup {
   /** Real or imported per-skill DPS when available (e.g. from PoB2 Headless or build import). */
   dps?: number;
   dpsSource?: 'pob2' | 'imported' | 'estimated';
+  /** Set when this skill is innately granted by an equipped item rather than a socketed gem. */
+  grantedBySlot?: EquipmentSlot;
+  grantedByItem?: string;
+  /** True when the skill is a Spirit / persistent reservation gem. */
+  isSpiritSkill?: boolean;
 }
 
 export interface ResistanceStat {
