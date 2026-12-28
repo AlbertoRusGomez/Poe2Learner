@@ -87,7 +87,7 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
     slot: 'ring1',
     baseType: 'Amethyst Ring',
     minIlvl: 75,
-    mechanicTag: 'Essence + Catalyst',
+    mechanicTag: 'Essence + Exalt',
     demandLabel: 'Muy alta',
     riskLabel: 'Bajo',
     estimatedCostEx: 10,
@@ -99,12 +99,12 @@ export const PROFIT_CRAFT_OPPORTUNITIES: ProfitCraftOpportunity[] = [
     ],
     currenciesHint: [
       'Orb of Transmutation',
+      'Orb of Augmentation',
       'Greater Essence of Ruin',
       'Exalted Orb',
-      'Flesh Catalyst',
     ],
     strategyNote:
-      'Asegura el sufijo de caos con Greater Essence of Ruin sobre mágica con Vida; remata con Flesh Catalyst. Los anillos con doble Chaos Res vuelan en Trade2.',
+      'Asegura el sufijo de caos con Greater Essence of Ruin sobre mágica con Vida y remata con Exalted Orb. NO uses Flesh Catalyst en presupuesto bajo salvo que ya lo tengas: su precio en el Currency Exchange suele superar el coste del propio anillo.',
     tradeQuery: {
       status: makeTradeStatus(),
       type: 'Amethyst Ring',
@@ -688,4 +688,13 @@ export function buildDirectTrade2Url(
   return `https://www.pathofexile.com/trade2/search/poe2/${encodeURIComponent(
     league
   )}?q=${encodeURIComponent(JSON.stringify(payload))}`;
+}
+
+export function buildCurrencyTrade2Url(
+  league: string,
+  currencyName: string,
+  status: 'securable' | 'available' | 'any' = 'securable'
+): string {
+  const cleanName = currencyName.replace(/\s*\(opcional\)\s*/gi, '').trim();
+  return buildDirectTrade2Url(league, { type: cleanName }, status);
 }

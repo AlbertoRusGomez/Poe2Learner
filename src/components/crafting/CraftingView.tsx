@@ -6,7 +6,9 @@ import {
   GitMerge,
   Hammer,
   Info,
+  Loader2,
   Lock,
+  RefreshCw,
   Sparkles,
   Store,
   Target,
@@ -25,6 +27,7 @@ import {
   resolveOmenIconUrl,
   type CurrencyIconKind,
 } from '@/core/crafting/currencyIcons';
+import { buildCurrencyTrade2Url } from '@/core/market/marketOpportunities';
 import { useBuildStore } from '@/store/useBuildStore';
 import { useMarketStore } from '@/store/useMarketStore';
 import type {
@@ -32,6 +35,7 @@ import type {
   BaseItemDefinition,
   CraftingBudgetTier,
   EquipmentSlot,
+  MarketPriceQuote,
 } from '@/types';
 import { EQUIPMENT_SLOTS } from '@/types';
 import rawAffixesData from '../../../data/affixes-poe2.json';
@@ -195,6 +199,10 @@ export function CraftingView() {
   const [budgetTier, setBudgetTier] = useState<CraftingBudgetTier>('balanced');
   const [handoffBanner, setHandoffBanner] = useState<string | null>(null);
   const [poolFilter, setPoolFilter] = useState<'all' | 'prefix' | 'suffix'>('all');
+  const [materialQuotes, setMaterialQuotes] = useState<Record<string, MarketPriceQuote>>({});
+  const [quotingMats, setQuotingMats] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const isElectron = Boolean(window.poe2Api?.price?.checkMarketQuery);
 
   const slotBases = useMemo(
     () => getBaseItemsForSlot(ALL_BASES, targetSlot),
@@ -330,17 +338,25 @@ export function CraftingView() {
   // Live shopping list of exact currencies & omens used in the current route (updates with budget tier!)
   const requiredMaterials = useMemo(() => {
     const currencies: Array<{ label: string; iconUrl: string | null; kind: CurrencyIconKind }> = [];
+    const optionalCurrencies: Array<{ label: string; iconUrl: string | null; kind: CurrencyIconKind }> = [];
     const seenCurr = new Set<string>();
     const omens: Array<{ label: string; iconUrl: string; kind: CurrencyIconKind }> = [];
     const seenOmen = new Set<string>();
 
     for (const step of plan.steps) {
       if (step.currencyUsed && !/trade2\s*\/\s*drop/i.test(step.currencyUsed)) {
+        const isOptional = /\(opcional\)/i.test(step.currencyUsed);
         for (const item of resolveCraftingCurrencyIcons(step.currencyUsed)) {
-          const key = item.label.trim().toLowerCase();
-          if (seenCurr.has(key)) continue;
+          const cleanLabel = item.label.replace(/\s*\(opcional\)\s*/gi, '').trim();
+          const key = cleanLabel.toLowerCase();
+          if (!cleanLabel || /^opcional$/i.test(cleanLabel) || seenCurr.has(key)) continue;
           seenCurr.add(key);
-          currencies.push({ label: item.label, iconUrl: item.iconUrl, kind: item.kind });
+          const entry = { label: cleanLabel, iconUrl: item.iconUrl, kind: item.kind };
+          if (isOptional) {
+            optionalCurrencies.push(entry);
+          } else {
+            currencies.push(entry);
+          }
         }
       }
       if (step.omenUsed) {
@@ -357,8 +373,38 @@ export function CraftingView() {
       }
     }
 
-    return { currencies, omens };
+    return { currencies, optionalCurrencies, omens };
   }, [plan.steps]);
+
+  const quoteRequiredMaterials = async () => {
+    const api = window.poe2Api?.price;
+    if (!api?.checkMarketQuery) return;
+    setQuotingMats(true);
+    setQuoteError(null);
+    try {
+      const names = [
+        ...requiredMaterials.currencies.map((c) => c.label),
+        ...requiredMaterials.optionalCurrencies.map((c) => c.label),
+        ...requiredMaterials.omens.map((o) => o.label),
+      ];
+      for (const name of names) {
+        const res = await api.checkMarketQuery({
+          league: activeLeague,
+          status: 'securable',
+          query: { type: name },
+          cacheKey: `mat::${name.toLowerCase()}::${activeLeague}`,
+        });
+        if (res.ok && res.data) {
+          setMaterialQuotes((prev) => ({ ...prev, [name]: res.data! }));
+        } else if (!res.ok && res.error) {
+          setQuoteError(`${name}: ${res.error}`);
+          if (/429/.test(res.error)) break;
+        }
+      }
+    } finally {
+      setQuotingMats(false);
+    }
+  };
 
   const toggleAffix = (affix: AffixDefinition) => {
     setDesiredIds((prev) => {
@@ -500,28 +546,96 @@ export function CraftingView() {
             <span className="mr-0.5 font-semibold uppercase tracking-wider text-poe-gold">
               Currency necesaria:
             </span>
-            {requiredMaterials.currencies.map((curr) => (
-              <CurrencyIconChip
-                key={`req-${curr.label}`}
-                label={curr.label}
-                iconUrl={curr.iconUrl}
-                kind={curr.kind}
-              />
-            ))}
-            {requiredMaterials.omens.map((omen) => (
-              <CurrencyIconChip
-                key={`req-o-${omen.label}`}
-                label={omen.label}
-                iconUrl={omen.iconUrl}
-                kind="omen"
-              />
-            ))}
+            {requiredMaterials.currencies.map((curr) => {
+              const q = materialQuotes[curr.label];
+              return (
+                <a
+                  key={`req-${curr.label}`}
+                  href={buildCurrencyTrade2Url(activeLeague, curr.label, 'securable')}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`Ver ${curr.label} en Trade2 (${activeLeague})`}
+                  className="transition hover:opacity-90"
+                >
+                  <CurrencyIconChip
+                    label={q && q.minExalted > 0 ? `${curr.label} · ${q.minExalted} Ex` : curr.label}
+                    iconUrl={curr.iconUrl}
+                    kind={curr.kind}
+                  />
+                </a>
+              );
+            })}
+            {requiredMaterials.omens.map((omen) => {
+              const q = materialQuotes[omen.label];
+              return (
+                <a
+                  key={`req-o-${omen.label}`}
+                  href={buildCurrencyTrade2Url(activeLeague, omen.label, 'securable')}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`Ver ${omen.label} en Trade2 (${activeLeague})`}
+                  className="transition hover:opacity-90"
+                >
+                  <CurrencyIconChip
+                    label={q && q.minExalted > 0 ? `${omen.label} · ${q.minExalted} Ex` : omen.label}
+                    iconUrl={omen.iconUrl}
+                    kind="omen"
+                  />
+                </a>
+              );
+            })}
+            {requiredMaterials.optionalCurrencies.length > 0 && (
+              <>
+                <span className="ml-1 text-[10px] uppercase tracking-wider text-zinc-500">
+                  Opcional:
+                </span>
+                {requiredMaterials.optionalCurrencies.map((curr) => {
+                  const q = materialQuotes[curr.label];
+                  return (
+                    <a
+                      key={`opt-${curr.label}`}
+                      href={buildCurrencyTrade2Url(activeLeague, curr.label, 'securable')}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={`Material opcional — comprueba su precio en Trade2 (${activeLeague})`}
+                      className="opacity-75 transition hover:opacity-100"
+                    >
+                      <CurrencyIconChip
+                        label={q && q.minExalted > 0 ? `${curr.label} · ${q.minExalted} Ex` : curr.label}
+                        iconUrl={curr.iconUrl}
+                        kind={curr.kind}
+                      />
+                    </a>
+                  );
+                })}
+              </>
+            )}
           </div>
 
-          <span className="shrink-0 font-mono text-[10px] text-zinc-400">
-            {plan.targetBase} · iLvl {chosenIlvl} ·{' '}
-            <strong className="text-zinc-200">~{plan.expectedTotalAttempts ?? 0}</strong> intentos
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            {isElectron && (
+              <button
+                type="button"
+                disabled={quotingMats}
+                onClick={() => void quoteRequiredMaterials()}
+                className="inline-flex items-center gap-1 rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-200 transition hover:bg-sky-500/20 disabled:opacity-50"
+              >
+                {quotingMats ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3 w-3" />
+                )}
+                Cotizar ({activeLeague})
+              </button>
+            )}
+            <span className="font-mono text-[10px] text-zinc-400">
+              {plan.targetBase} · iLvl {chosenIlvl} ·{' '}
+              <strong className="text-zinc-200">~{plan.expectedTotalAttempts ?? 0}</strong> intentos
+            </span>
+          </div>
+          {quoteError && (
+            <div className="w-full text-[10px] text-red-300">{quoteError}</div>
+          )}
         </div>
       </div>
 
