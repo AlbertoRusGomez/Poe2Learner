@@ -489,20 +489,80 @@ function InlineEquipmentPreview({
         </div>
       </div>
 
-      {/* Runes added */}
-      {addedRunes.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-          {addedRunes.map((r, i) => (
-            <span
-              key={`ar-${i}`}
-              className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-emerald-300"
-            >
-              <Plus className="h-3 w-3" />
-              Runa: {r}
-            </span>
-          ))}
-        </div>
-      )}
+      {/* Runes / Soul Cores & sockets section (always shown when item has runes, rune changes, or new socket) */}
+      {(() => {
+        const beforeSockets = before?.maxRuneSockets ?? before?.runes?.length ?? 0;
+        const afterSockets = after.maxRuneSockets ?? after.runes?.length ?? 0;
+        const socketAdded = afterSockets > beforeSockets;
+        const hasAnyRuneInfo =
+          (after.runes?.length ?? 0) > 0 ||
+          addedRunes.length > 0 ||
+          removedRunes.length > 0 ||
+          socketAdded;
+
+        if (!hasAnyRuneInfo) return null;
+
+        return (
+          <div className="mt-2.5 rounded-lg border border-poe-border/70 bg-poe-bg/70 p-2.5 text-[11px]">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                Runas / Soul Cores ({after.runes?.length ?? 0}
+                {afterSockets > 0 ? `/${afterSockets}` : ''} huecos)
+              </span>
+              {socketAdded && (
+                <span className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-1.5 py-px text-[10px] font-semibold text-sky-200">
+                  <Plus className="h-3 w-3" />
+                  +{afterSockets - beforeSockets} Hueco (Artificer&apos;s Orb)
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(after.runes ?? []).map((r, i) => {
+                const isNew = addedRunes.some(
+                  (ar) => ar.trim().toLowerCase() === r.name.trim().toLowerCase()
+                );
+                return (
+                  <span
+                    key={`cur-r-${i}`}
+                    className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 ${
+                      isNew
+                        ? 'border-emerald-500/40 bg-emerald-500/15 font-medium text-emerald-300'
+                        : 'border-poe-border bg-poe-panel text-zinc-200'
+                    }`}
+                  >
+                    {isNew && <Plus className="h-3 w-3 shrink-0" />}
+                    <span>{r.name}</span>
+                    {isNew && (
+                      <span className="rounded bg-emerald-500/20 px-1 py-px text-[9px] font-semibold uppercase text-emerald-200">
+                        Nueva
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
+              {addedRunes
+                .filter(
+                  (ar) =>
+                    !(after.runes ?? []).some(
+                      (r) => r.name.trim().toLowerCase() === ar.trim().toLowerCase()
+                    )
+                )
+                .map((ar, i) => (
+                  <span
+                    key={`extra-ar-${i}`}
+                    className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-300"
+                  >
+                    <Plus className="h-3 w-3 shrink-0" />
+                    <span>{ar}</span>
+                    <span className="rounded bg-emerald-500/20 px-1 py-px text-[9px] font-semibold uppercase text-emerald-200">
+                      Nueva
+                    </span>
+                  </span>
+                ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Compact record of replaced/removed old mods */}
       {hasRemoved && (
@@ -881,8 +941,14 @@ export function AiAnalysisPanel({
   // Always run the deterministic anti-hallucination validator on both fresh and cached reports.
   const report = useMemo(() => {
     if (!rawReport) return null;
-    return validateAiReport(rawReport, build, activeWeaponSet, cachedTree).report;
-  }, [activeWeaponSet, build, cachedTree, rawReport]);
+    return validateAiReport(
+      rawReport,
+      build,
+      activeWeaponSet,
+      cachedTree,
+      selectedPreferences.length > 0 ? selectedPreferences : rawReport.preferences
+    ).report;
+  }, [activeWeaponSet, build, cachedTree, rawReport, selectedPreferences]);
 
   const patch = useMemo(() => {
     return applyProposedChangesToBuild(
@@ -923,6 +989,7 @@ export function AiAnalysisPanel({
 
   const effectiveAddedNodes = treePlan?.addedNodes ?? patch.addedNodes;
   const effectiveRemovedNodes = treePlan?.removedNodes ?? patch.removedNodes;
+  const effectiveLevelingNodes = treePlan?.levelingNodes ?? [];
 
   // Baseline per-skill DPS map (consistent with Character Overview)
   const skillDpsMap = useMemo(() => estimateSkillDpsMap(build), [build]);
@@ -1222,7 +1289,13 @@ export function AiAnalysisPanel({
       };
     }
 
-    const validated = validateAiReport(patchReport, build, activeWeaponSet, cachedTree);
+    const validated = validateAiReport(
+      patchReport,
+      build,
+      activeWeaponSet,
+      cachedTree,
+      selectedPreferences.length > 0 ? selectedPreferences : rawReport?.preferences
+    );
     const { report: merged, summaryText } = mergeChatPatchIntoReport(
       rawReport,
       validated.report,
@@ -2029,7 +2102,11 @@ export function AiAnalysisPanel({
                                 : 'text-zinc-400 hover:text-zinc-200'
                             }`}
                           >
-                            Después (+{effectiveAddedNodes.length} / −{effectiveRemovedNodes.length})
+                            Después (+{effectiveAddedNodes.length} / −{effectiveRemovedNodes.length}
+                            {effectiveLevelingNodes.length > 0
+                              ? ` / ↗${effectiveLevelingNodes.length}`
+                              : ''}
+                            )
                           </button>
                         </div>
                         <button
@@ -2045,6 +2122,7 @@ export function AiAnalysisPanel({
 
                     {(effectiveAddedNodes.length > 0 ||
                       effectiveRemovedNodes.length > 0 ||
+                      effectiveLevelingNodes.length > 0 ||
                       patch.attributeChanges.length > 0 ||
                       treePlan?.summary) && (
                       <div className="mb-3 space-y-2 rounded-lg border border-poe-border bg-poe-bg p-3 text-[11px]">
@@ -2079,6 +2157,18 @@ export function AiAnalysisPanel({
                               {n.name}
                             </span>
                           ))}
+                          {effectiveLevelingNodes.map((n, idx) => (
+                            <span
+                              key={`lvl-n-${n.id}`}
+                              title={`Paso ${idx + 1} al subir de nivel\n${n.stats.join('\n')}`}
+                              className="inline-flex items-center gap-1 rounded border border-cyan-400/50 bg-cyan-500/15 px-2 py-0.5 text-cyan-200"
+                            >
+                              <span className="font-mono text-[9px] text-cyan-300">
+                                {idx + 1}.
+                              </span>
+                              {n.name}
+                            </span>
+                          ))}
                           {patch.attributeChanges.map((a) => (
                             <span
                               key={`attr-${a.nodeId}`}
@@ -2100,6 +2190,11 @@ export function AiAnalysisPanel({
                       }
                       removedNodeIds={
                         treeViewMode === 'after' ? effectiveRemovedNodes.map((n) => n.id) : undefined
+                      }
+                      levelingNodeIds={
+                        treeViewMode === 'after'
+                          ? effectiveLevelingNodes.map((n) => n.id)
+                          : undefined
                       }
                     />
                   </div>
@@ -2347,6 +2442,9 @@ export function AiAnalysisPanel({
             }
             removedNodeIds={
               treeViewMode === 'after' ? effectiveRemovedNodes.map((n) => n.id) : undefined
+            }
+            levelingNodeIds={
+              treeViewMode === 'after' ? effectiveLevelingNodes.map((n) => n.id) : undefined
             }
           />
         </div>

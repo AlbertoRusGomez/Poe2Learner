@@ -1,5 +1,6 @@
 import type {
   AiAnalysisReport,
+  AiOptimizationPreference,
   AiRecommendation,
   AiValidationSummary,
 } from '../../types/ai';
@@ -10,6 +11,10 @@ import {
   type EquipmentSlot,
 } from '../../types/build';
 import { isTwoHandedWeapon } from '../optimizer/buildAnalyzer';
+import {
+  getDisconnectedAllocatedNodeIds,
+  getNodePreferenceConflicts,
+} from '../optimizer/passiveTreePlanner';
 import type { PassiveTreeData } from '../passive-tree/treeData';
 import { getEquipmentForWeaponSet } from '../stats/statsCalculator';
 
@@ -118,8 +123,10 @@ export function validateAiReport(
   report: AiAnalysisReport,
   build: CharacterBuild,
   weaponSet: ActiveWeaponSet,
-  treeData?: PassiveTreeData | null
+  treeData?: PassiveTreeData | null,
+  preferences?: AiOptimizationPreference[]
 ): { report: AiAnalysisReport; summary: AiValidationSummary } {
+  const effectivePrefs = preferences ?? report.preferences ?? [];
   const equipment = getEquipmentForWeaponSet(build, weaponSet);
   let filteredCount = 0;
   let flaggedCount = 0;
@@ -141,6 +148,30 @@ export function validateAiReport(
   // Check whether Off Hand (weapon2) is blocked by a two-handed weapon without Giant's Blood
   const offHandBlockedByTwoHand =
     isTwoHandedWeapon(equipment.weapon1) && !hasGiantsBloodKeystone(build, treeData);
+
+  // Detect disconnected passive islands enabled by jewels (e.g. From Nothing / Controlled Metamorphosis)
+  const allAllocated = new Set<number>([
+    ...build.passiveTree.allocatedNodeIds,
+    ...(build.passiveTree.weaponSet1NodeIds ?? []),
+    ...(build.passiveTree.weaponSet2NodeIds ?? []),
+  ]);
+  const disconnectedIds = getDisconnectedAllocatedNodeIds(treeData, allAllocated);
+  const disconnectedJewels = Object.values(build.passiveTree.jewels ?? {}).filter(
+    (j) =>
+      j.enablesDisconnected ||
+      /from nothing|controlled metamorphosis|megalomaniac|time-lost/i.test(
+        `${j.name} ${j.baseType ?? ''}`
+      )
+  );
+  const disconnectedJewelLabel =
+    disconnectedJewels.length > 0
+      ? disconnectedJewels.map((j) => j.name).join(', ')
+      : 'la joya que permite asignar nodos desconectados';
+  const mentionsJewelSwap = report.passiveTreeRecommendations.some((r) =>
+    /(?:quit|retir|cambi|reemplaz|sustituy|remove|replace|swap)[^.;,\n]{0,40}(?:joya|jewel|from nothing|metamorphosis|megalomaniac)/i.test(
+      `${r.title} ${r.recommendedChange}`
+    )
+  );
 
   // 1. Validate equipment recommendations
   const equipmentRecommendations: AiRecommendation[] = [];
@@ -249,6 +280,45 @@ export function validateAiReport(
         }
       }
 
+      if (usedGggTree && disconnectedIds.size > 0) {
+        const recText = `${rec.title} ${rec.target ?? ''} ${rec.recommendedChange}`.toLowerCase();
+        const suggestsRemoving = /\b(quit(?:a|ar)|retir(?:a|ar)|desaloj(?:a|ar)|reembols(?:a|ar)|remove|refund|unallocate)\b/i.test(
+          recText
+        );
+        const recMentionsJewel = /(?:joya|jewel|from nothing|metamorphosis|megalomaniac)/i.test(
+          recText
+        );
+        if (suggestsRemoving && !recMentionsJewel) {
+          for (const dId of disconnectedIds) {
+            const dNode = treeData?.nodeMap.get(dId);
+            if (dNode && dNode.name.length >= 4 && recText.includes(dNode.name.toLowerCase())) {
+              warnings.push(
+                `"${dNode.name}" está en una isla desconectada habilitada por ${disconnectedJewelLabel}. Si lo retiras, cambia o retira también esa joya para no dejar un hueco muerto.`
+              );
+              break;
+            }
+          }
+        }
+      }
+
+      if (usedGggTree && effectivePrefs.length > 0 && treeData) {
+        const recTargetLower = (rec.target ?? '').trim().toLowerCase();
+        const recTextLower = `${rec.title} ${rec.recommendedChange}`.toLowerCase();
+        for (const node of treeData.nodeMap.values()) {
+          if (!node.name || node.name.length < 4) continue;
+          const nodeLower = node.name.toLowerCase();
+          if (recTargetLower !== nodeLower && !recTextLower.includes(nodeLower)) continue;
+          const conflicts = getNodePreferenceConflicts(node, effectivePrefs);
+          if (conflicts.length > 0) {
+            const first = conflicts[0];
+            warnings.push(
+              `Trade-off contrario a "${first.label}": "${node.name}" incluye "${first.statLine}". Valora otra alternativa si priorizas ambas preferencias.`
+            );
+            break;
+          }
+        }
+      }
+
       if (warnings.length > 0) flaggedCount += 1;
       return warnings.length > 0 ? { ...rec, validationWarnings: warnings } : rec;
     }
@@ -314,7 +384,7 @@ export function validateAiReport(
     usedGggTree,
   };
 
-  const sanitizedProposed =
+  let sanitizedProposed =
     offHandBlockedByTwoHand && report.proposedChanges
       ? {
           ...report.proposedChanges,
@@ -323,6 +393,49 @@ export function validateAiReport(
           ),
         }
       : report.proposedChanges;
+
+  if (
+    sanitizedProposed?.passiveTreeChanges &&
+    disconnectedIds.size > 0 &&
+    !mentionsJewelSwap
+  ) {
+    const filteredRemoves = sanitizedProposed.passiveTreeChanges.removeNodeIds.filter(
+      (id) => !disconnectedIds.has(id)
+    );
+    if (filteredRemoves.length !== sanitizedProposed.passiveTreeChanges.removeNodeIds.length) {
+      sanitizedProposed = {
+        ...sanitizedProposed,
+        passiveTreeChanges: {
+          ...sanitizedProposed.passiveTreeChanges,
+          removeNodeIds: filteredRemoves,
+        },
+      };
+    }
+  }
+
+  if (
+    sanitizedProposed?.passiveTreeChanges &&
+    usedGggTree &&
+    treeData &&
+    effectivePrefs.length > 0
+  ) {
+    const cleanAdds = sanitizedProposed.passiveTreeChanges.addNodeIds.filter((id) => {
+      const node = treeData.nodeMap.get(id);
+      if (!node) return true;
+      return getNodePreferenceConflicts(node, effectivePrefs).length === 0;
+    });
+    if (cleanAdds.length !== sanitizedProposed.passiveTreeChanges.addNodeIds.length) {
+      filteredCount +=
+        sanitizedProposed.passiveTreeChanges.addNodeIds.length - cleanAdds.length;
+      sanitizedProposed = {
+        ...sanitizedProposed,
+        passiveTreeChanges: {
+          ...sanitizedProposed.passiveTreeChanges,
+          addNodeIds: cleanAdds,
+        },
+      };
+    }
+  }
 
   return {
     report: {

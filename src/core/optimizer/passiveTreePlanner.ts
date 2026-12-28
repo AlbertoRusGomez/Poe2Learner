@@ -13,6 +13,8 @@ const MAX_CHARACTER_LEVEL = 100;
 export interface PassiveTreePlanResult {
   addedNodes: AppliedNodeChange[];
   removedNodes: AppliedNodeChange[];
+  /** Follow-up nodes to allocate progressively while leveling (rendered in cyan). */
+  levelingNodes: AppliedNodeChange[];
   mode: 'leveling' | 'respec' | 'hybrid';
   source: 'ai' | 'planner';
   currentLevel: number;
@@ -74,34 +76,138 @@ const PREF_KEYWORDS: Record<AiOptimizationPreference, Array<{ pattern: RegExp; w
   ],
 };
 
+const NEGATIVE_STAT_PATTERN = /\b(?:reduced|less|minus|cannot)\b|-\s*\d+\s*%/i;
+
+const PREF_CONFLICT_RULES: Record<
+  AiOptimizationPreference,
+  { label: string; pattern: RegExp; penalty: number }
+> = {
+  survivability: {
+    label: 'Supervivencia',
+    pattern:
+      /armour|evasion|energy\s+shield|global\s+defenc|maximum\s+life|life\s+recov|recharge|resist/i,
+    penalty: 24,
+  },
+  chaos_res: {
+    label: 'Chaos Res',
+    pattern: /chaos\s+resist|all\s+resist|elemental\s+resist/i,
+    penalty: 22,
+  },
+  crit_scaling: {
+    label: 'Crítico',
+    pattern: /critical/i,
+    penalty: 20,
+  },
+  mapping_speed: {
+    label: 'Velocidad de mapping',
+    pattern: /movement\s+speed|attack\s+speed|skill\s+speed|cast\s+speed/i,
+    penalty: 18,
+  },
+  aoe_clear: {
+    label: 'Daño en área (AoE)',
+    pattern: /area\s+of\s+effect|area\s+damage/i,
+    penalty: 18,
+  },
+  single_target: {
+    label: 'Single Target',
+    pattern: /attack\s+damage|melee\s+damage|hit\s+damage|critical\s+damage/i,
+    penalty: 16,
+  },
+  low_budget: {
+    label: 'Presupuesto bajo',
+    pattern: /maximum\s+life|energy\s+shield|resist/i,
+    penalty: 14,
+  },
+  endgame_minmax: {
+    label: 'Min-max',
+    pattern: /maximum\s+life|energy\s+shield|armour|evasion/i,
+    penalty: 12,
+  },
+};
+
+export interface NodePreferenceConflict {
+  preference: AiOptimizationPreference;
+  label: string;
+  statLine: string;
+}
+
+/**
+ * Checks whether any negative modifier line on a passive node directly contradicts
+ * one of the user's selected optimization preferences (e.g. "25% reduced Armour,
+ * Evasion and Energy Shield" when "Supervivencia" is enabled).
+ */
+export function getNodePreferenceConflicts(
+  node: PassiveTreeNode,
+  preferences: AiOptimizationPreference[]
+): NodePreferenceConflict[] {
+  if (preferences.length === 0) return [];
+  const conflicts: NodePreferenceConflict[] = [];
+  const seen = new Set<string>();
+
+  for (const rawLine of node.stats) {
+    const line = rawLine.trim();
+    if (!NEGATIVE_STAT_PATTERN.test(line)) continue;
+    for (const pref of preferences) {
+      const rule = PREF_CONFLICT_RULES[pref];
+      if (rule && rule.pattern.test(line)) {
+        const key = `${pref}::${line}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          conflicts.push({ preference: pref, label: rule.label, statLine: line });
+        }
+      }
+    }
+  }
+
+  return conflicts;
+}
+
 function scoreNodeForPreferences(
   node: PassiveTreeNode,
   preferences: AiOptimizationPreference[],
   goalText = ''
 ): number {
-  const text = `${node.name} ${node.stats.join(' ')}`;
+  const positiveLines = node.stats.filter((line) => !NEGATIVE_STAT_PATTERN.test(line));
+  const negativeLines = node.stats.filter((line) => NEGATIVE_STAT_PATTERN.test(line));
+  const positiveText = `${node.name} ${positiveLines.join(' ')}`;
   let score = node.kind === 'notable' ? 6 : node.kind === 'keystone' ? 4 : 1;
 
   const activePrefs: AiOptimizationPreference[] =
     preferences.length > 0 ? preferences : ['survivability', 'single_target'];
 
+  // Score positive lines only so "reduced Energy Shield" never adds a +ES bonus
   for (const pref of activePrefs) {
     for (const rule of PREF_KEYWORDS[pref]) {
-      if (rule.pattern.test(text)) {
+      if (rule.pattern.test(positiveText)) {
         score += rule.weight;
+      }
+    }
+  }
+
+  // Strongly penalize negative stat lines that contradict active preferences
+  const conflicts = getNodePreferenceConflicts(node, activePrefs);
+  for (const conflict of conflicts) {
+    score -= PREF_CONFLICT_RULES[conflict.preference]?.penalty ?? 18;
+  }
+
+  // Also apply a mild penalty for generic defensive downsides even if survivability isn't selected
+  if (!activePrefs.includes('survivability')) {
+    for (const line of negativeLines) {
+      if (/armour|evasion|energy\s+shield|maximum\s+life|resist/i.test(line)) {
+        score -= 6;
       }
     }
   }
 
   // Also boost nodes matching explicit Spanish/English words in the AI recommendation or custom goal
   const goalLower = goalText.toLowerCase();
-  if (/escudo|energy shield|es\b/.test(goalLower) && /energy shield/i.test(text)) score += 9;
-  if (/vida|life/.test(goalLower) && /maximum life/i.test(text)) score += 9;
-  if (/caos|chaos/.test(goalLower) && /chaos resistance/i.test(text)) score += 10;
-  if (/cr[íi]tico|crit/.test(goalLower) && /critical/i.test(text)) score += 8;
-  if (/aoe|[áa]rea/.test(goalLower) && /area of effect|area damage/i.test(text)) score += 9;
-  if (/velocidad|speed/.test(goalLower) && /movement speed|attack speed/i.test(text)) score += 8;
-  if (/evasi[óo]n|evasion/.test(goalLower) && /evasion/i.test(text)) score += 6;
+  if (/escudo|energy shield|es\b/.test(goalLower) && /energy shield/i.test(positiveText)) score += 9;
+  if (/vida|life/.test(goalLower) && /maximum life/i.test(positiveText)) score += 9;
+  if (/caos|chaos/.test(goalLower) && /chaos resistance/i.test(positiveText)) score += 10;
+  if (/cr[íi]tico|crit/.test(goalLower) && /critical/i.test(positiveText)) score += 8;
+  if (/aoe|[áa]rea/.test(goalLower) && /area of effect|area damage/i.test(positiveText)) score += 9;
+  if (/velocidad|speed/.test(goalLower) && /movement speed|attack speed/i.test(positiveText)) score += 8;
+  if (/evasi[óo]n|evasion/.test(goalLower) && /evasion/i.test(positiveText)) score += 6;
 
   return score;
 }
@@ -190,6 +296,69 @@ function toNodeChange(node: PassiveTreeNode): AppliedNodeChange {
 }
 
 /**
+ * Identifies allocated passive nodes that are NOT reachable from any class start node
+ * in the main tree (i.e. disconnected islands enabled by jewels such as From Nothing
+ * or Controlled Metamorphosis). Excludes Ascendancy and Mastery nodes.
+ */
+export function getDisconnectedAllocatedNodeIds(
+  treeData: PassiveTreeData | null | undefined,
+  allocatedIds: Set<number>
+): Set<number> {
+  const disconnected = new Set<number>();
+  if (!treeData || treeData.nodeMap.size === 0 || allocatedIds.size === 0) {
+    return disconnected;
+  }
+
+  const startIds: number[] = [];
+  for (const id of allocatedIds) {
+    const node = treeData.nodeMap.get(id);
+    if (!node) continue;
+    if (node.kind === 'start' && !node.ascendancyId && !node.ascendancyName) {
+      startIds.push(id);
+    }
+  }
+
+  // If no explicit start node is inside allocatedIds, check allocated neighbors of any non-ascendancy start node
+  if (startIds.length === 0) {
+    for (const node of treeData.nodeMap.values()) {
+      if (node.kind !== 'start' || node.ascendancyId || node.ascendancyName) continue;
+      if (node.connections.some((cid) => allocatedIds.has(cid))) {
+        startIds.push(node.id);
+      }
+    }
+  }
+
+  // Without a reliable root, don't mistakenly treat the whole tree as disconnected
+  if (startIds.length === 0) {
+    return disconnected;
+  }
+
+  const visited = new Set<number>(startIds);
+  const queue = [...startIds];
+  let head = 0;
+  while (head < queue.length) {
+    const currId = queue[head++];
+    const curr = treeData.nodeMap.get(currId);
+    if (!curr) continue;
+    for (const nextId of curr.connections) {
+      if (!allocatedIds.has(nextId) || visited.has(nextId)) continue;
+      visited.add(nextId);
+      queue.push(nextId);
+    }
+  }
+
+  for (const id of allocatedIds) {
+    if (visited.has(id)) continue;
+    const node = treeData.nodeMap.get(id);
+    if (!node || node.isMastery || node.ascendancyId || node.ascendancyName) continue;
+    if (node.kind === 'start') continue;
+    disconnected.add(id);
+  }
+
+  return disconnected;
+}
+
+/**
  * Finds the best connected unallocated Notable/Keystone path (BFS, max 5 hops) from the
  * currently allocated passive tree matching the user's preferences & recommendation goal.
  */
@@ -271,6 +440,13 @@ function findBestConnectedPaths(
             continue;
           }
 
+          const hasConflict = path.some(
+            (n) => getNodePreferenceConflicts(n, preferences).length > 0
+          );
+          if (hasConflict) {
+            continue;
+          }
+
           const rawScore = path.reduce(
             (acc, n) => acc + scoreNodeForPreferences(n, preferences, goalText),
             0
@@ -316,6 +492,7 @@ function findSafeRefundLeaves(
 
   const remaining = new Set<number>(mainAllocated);
   const jewelIds = new Set(Object.keys(build.passiveTree.jewels ?? {}).map(Number));
+  const disconnectedIds = getDisconnectedAllocatedNodeIds(treeData, allAllocated);
   const refunded: PassiveTreeNode[] = [];
 
   for (let step = 0; step < countNeeded; step += 1) {
@@ -332,7 +509,8 @@ function findSafeRefundLeaves(
         node.ascendancyName ||
         node.isMastery ||
         node.isFree ||
-        jewelIds.has(id)
+        jewelIds.has(id) ||
+        disconnectedIds.has(id)
       ) {
         continue;
       }
@@ -405,43 +583,66 @@ export function buildPassiveTreeUpgradePlan(params: {
           return !def || isNodeCompatibleWithBuild(def, build);
         })
       : aiAddedNodes;
-  let removedNodes = aiRemovedNodes;
+  const disconnectedIds = getDisconnectedAllocatedNodeIds(treeData, allAllocated);
+  const removedNodes = aiRemovedNodes.filter((n) => !disconnectedIds.has(n.id));
+  const skippedDisconnectedCount = aiRemovedNodes.length - removedNodes.length;
+  let finalRemovedNodes = removedNodes;
+  let levelingNodes: AppliedNodeChange[] = [];
 
-  if (addedNodes.length === 0 && treeData && treeData.nodeMap.size > 0) {
+  if (planMode === 'leveling') {
+    let targetLevelNodes = addedNodes;
+    if (targetLevelNodes.length === 0 && treeData && treeData.nodeMap.size > 0) {
+      source = 'planner';
+      const maxLevelNodes =
+        pointsAvailableByLevel > 0 ? Math.min(10, Math.max(6, pointsAvailableByLevel)) : 6;
+      targetLevelNodes = findBestConnectedPaths(
+        build,
+        treeData,
+        allAllocated,
+        preferences,
+        goalText,
+        maxLevelNodes
+      ).map(toNodeChange);
+    }
+
+    if (finalRemovedNodes.length === 0 && pointsAvailableByLevel > 0) {
+      const immediateCount = Math.min(targetLevelNodes.length, pointsAvailableByLevel);
+      levelingNodes = targetLevelNodes.slice(0, immediateCount);
+      addedNodes = [];
+    } else {
+      addedNodes = targetLevelNodes;
+    }
+  } else if (addedNodes.length === 0 && treeData && treeData.nodeMap.size > 0) {
     source = 'planner';
-    const maxNewNodes =
-      planMode === 'leveling' && pointsAvailableByLevel > 0
-        ? Math.min(8, Math.max(4, pointsAvailableByLevel))
-        : 6;
     const foundPath = findBestConnectedPaths(
       build,
       treeData,
       allAllocated,
       preferences,
       goalText,
-      maxNewNodes
+      6
     );
     addedNodes = foundPath.map(toNodeChange);
   }
 
-  if (addedNodes.length === 0 && removedNodes.length === 0) {
+  if (addedNodes.length === 0 && finalRemovedNodes.length === 0 && levelingNodes.length === 0) {
     return null;
   }
 
-  const netNeeded = Math.max(0, addedNodes.length - removedNodes.length);
+  const netNeeded = Math.max(0, addedNodes.length - finalRemovedNodes.length);
   let pointsFromLeveling = 0;
   let refundsRequired = 0;
 
   if (planMode === 'respec') {
     refundsRequired = netNeeded;
   } else {
-    pointsFromLeveling = Math.min(netNeeded, pointsAvailableByLevel);
+    pointsFromLeveling = Math.min(netNeeded + levelingNodes.length, pointsAvailableByLevel);
     refundsRequired = Math.max(0, netNeeded - pointsFromLeveling);
   }
 
   // Fill exact orange refund leaves whenever refunds are required (immediate respec or over level cap)
   if (refundsRequired > 0 && treeData && treeData.nodeMap.size > 0) {
-    const existingRemoved = new Set(removedNodes.map((n) => n.id));
+    const existingRemoved = new Set(finalRemovedNodes.map((n) => n.id));
     const safeLeaves = findSafeRefundLeaves(
       build,
       treeData,
@@ -451,31 +652,75 @@ export function buildPassiveTreeUpgradePlan(params: {
       preferences,
       goalText
     ).filter((n) => !existingRemoved.has(n.id));
-    removedNodes = [...removedNodes, ...safeLeaves.map(toNodeChange)];
+    finalRemovedNodes = [...finalRemovedNodes, ...safeLeaves.map(toNodeChange)];
   }
 
-  const actualRefundCount = removedNodes.length;
-  const targetLevel = Math.min(MAX_CHARACTER_LEVEL, build.level + pointsFromLeveling);
+  // Compute follow-up cyan leveling nodes from the projected tree so the user always
+  // sees where to continue allocating after applying immediate changes!
+  if (
+    treeData &&
+    treeData.nodeMap.size > 0 &&
+    levelingNodes.length === 0 &&
+    levelsTo100 > 0
+  ) {
+    const projectedAllocated = new Set<number>(allAllocated);
+    for (const r of finalRemovedNodes) projectedAllocated.delete(r.id);
+    for (const a of addedNodes) projectedAllocated.add(a.id);
+
+    const maxFollowUp = Math.min(8, Math.max(4, levelsTo100));
+    const followUpPath = findBestConnectedPaths(
+      build,
+      treeData,
+      projectedAllocated,
+      preferences,
+      goalText,
+      maxFollowUp
+    );
+    const takenIds = new Set<number>([
+      ...addedNodes.map((n) => n.id),
+      ...finalRemovedNodes.map((n) => n.id),
+    ]);
+    levelingNodes = followUpPath
+      .filter((n) => !takenIds.has(n.id))
+      .map(toNodeChange);
+  }
+
+  const actualRefundCount = finalRemovedNodes.length;
+  const totalUpcoming = pointsFromLeveling > 0 ? pointsFromLeveling : levelingNodes.length;
+  const targetLevel = Math.min(MAX_CHARACTER_LEVEL, build.level + totalUpcoming);
 
   const effectiveMode: PassiveTreePlanResult['mode'] =
     planMode === 'respec'
       ? 'respec'
-      : actualRefundCount > 0 && pointsFromLeveling > 0
+      : actualRefundCount > 0 && (pointsFromLeveling > 0 || levelingNodes.length > 0)
         ? 'hybrid'
         : actualRefundCount > 0
           ? 'respec'
           : 'leveling';
 
+  const disconnectedNote =
+    skippedDisconnectedCount > 0
+      ? ` (Se conservaron ${skippedDisconnectedCount} nodo(s) desconectado(s) porque dependen de una joya equipada.)`
+      : '';
+
+  const followUpNote =
+    levelingNodes.length > 0 && effectiveMode !== 'leveling'
+      ? ` Después, al subir de nivel (Lvl ${build.level}→${targetLevel}), continúa por los ${levelingNodes.length} nodo(s) cian.`
+      : '';
+
   const summary =
-    effectiveMode === 'leveling'
-      ? `Añade +${addedNodes.length} nodo(s) morado(s) usando puntos de subida de nivel (Lvl ${build.level} → ${targetLevel}), sin quitar nodos actuales.`
+    (effectiveMode === 'leveling'
+      ? `Ruta de subida de nivel (Lvl ${build.level} → ${targetLevel}): ve asignando los ${levelingNodes.length} nodo(s) cian en orden sin quitar nodos actuales.`
       : effectiveMode === 'hybrid'
-        ? `Añade +${addedNodes.length} nodo(s) morado(s): ${pointsFromLeveling} por subir de nivel (hasta Lvl ${targetLevel}) y ${actualRefundCount} quitando los nodo(s) naranja marcados.`
-        : `Plan inmediato a nivel ${build.level}: quita ${actualRefundCount} nodo(s) naranja para liberar puntos y añade los +${addedNodes.length} nodo(s) morado(s).`;
+        ? `Quita ${actualRefundCount} nodo(s) naranja y añade ${addedNodes.length} morado(s).`
+        : `Plan inmediato a nivel ${build.level}: quita ${actualRefundCount} nodo(s) naranja y añade los +${addedNodes.length} nodo(s) morado(s).`) +
+    followUpNote +
+    disconnectedNote;
 
   return {
     addedNodes,
-    removedNodes,
+    removedNodes: finalRemovedNodes,
+    levelingNodes,
     mode: effectiveMode,
     source,
     currentLevel: build.level,

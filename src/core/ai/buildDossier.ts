@@ -43,7 +43,8 @@ REGLAS ANTI-ALUCINACIÓN:
   * Fracturing Orb (bloquea 1 T1), Recombinator (fusiona 2 bases), Breach Catalysts (Flesh/Neural/Carapace/Reaver/Adaptive Catalyst), Anoint de amuleto con 3 Liquid Emotions (SIEMPRE antes de Omen of Sanctification o Vaal Orb).
 - Revisa también nivel y calidad de gemas: si una gema principal tiene "quality" < 20 (o null = no registrada, verificar), recomienda subir su calidad al 20% con Gemcutter's Prism; si "lv" < 20, recomienda subirla a Lv 20 con Uncut Skill Gems.
 - En árbol y proposedChanges.passiveTreeChanges, usa SOLO IDs numéricos y nombres presentes en "tree" del dossier.
-- Prioriza según "prefs" y "goal" si existen. Responde en español.
+- Si una joya habilita nodos desconectados (enablesDisconnected, From Nothing, Controlled Metamorphosis), NO recomiendes quitar esos nodos salvo que también recomiendes cambiar o retirar esa joya; si no, queda un hueco de joya muerto.
+- Prioriza según "prefs" y "goal" si existen. Respeta TODAS las "prefs" como restricciones conjuntas: si coexisten p. ej. Crítico + Supervivencia, NO elijas nodos con penalizaciones defensivas (reduced/less Armour, Evasion, Energy Shield, Life o Resistencias). Lee todos los "stats" de cada nodo antes de recomendarlo y advierte de cualquier trade-off negativo. Responde en español.
 
 Devuelve ÚNICAMENTE JSON válido (sin markdown):
 {"executiveSummary":"2-3 frases","strengths":["..."],"weaknesses":["..."],"quickWins":["..."],"equipmentRecommendations":[{"title":"","priority":"critical|high|medium|low","category":"equipment","target":"slot/nombre","currentIssue":"","recommendedChange":"","expectedImpact":""}],"passiveTreeRecommendations":[{"title":"","priority":"critical|high|medium|low","category":"passive_tree","target":"nombre exacto de tree o área","currentIssue":"","recommendedChange":"","expectedImpact":""}],"gemsRecommendations":[{"title":"","priority":"critical|high|medium|low","category":"gems","target":"habilidad exacta","currentIssue":"","recommendedChange":"","expectedImpact":""}],"proposedChanges":{"equipmentChanges":[{"slot":"boots","action":"replace|craft|add_rune|swap_mod","newName":"","newBaseType":"","newRarity":"rare","newIlvl":82,"addPrefixes":[],"removePrefixes":[],"addSuffixes":[],"removeSuffixes":[],"addRunes":[],"removeRunes":[],"reason":""}],"skillChanges":[{"skillName":"","newLevel":20,"newQuality":20,"addSupports":[],"removeSupports":[],"reason":""}],"passiveTreeChanges":{"addNodeIds":[],"removeNodeIds":[],"attributeChanges":[{"nodeId":0,"choice":"str|dex|int"}],"summary":""}}}
@@ -118,6 +119,7 @@ export function buildAiAnalysisPrompt(
     id: Number(nodeId),
     name: jewel.name,
     rarity: jewel.rarity,
+    ...(jewel.enablesDisconnected ? { enablesDisconnected: true } : {}),
     stats: jewel.stats.slice(0, 3),
   }));
 
@@ -174,7 +176,7 @@ export function buildAiAnalysisPrompt(
         id: n.id,
         name: n.name,
         kind: n.kind,
-        stat: n.stats[0] ?? '',
+        stats: n.stats.join(' | '),
       })),
       issues: passiveAnalysis.issues.map((i) => i.title),
     },
