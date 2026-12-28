@@ -1115,6 +1115,25 @@ export function AiAnalysisPanel({
     };
   }, [build.passiveTree, patch.proposedBuild, treePlan]);
 
+  // Exportable `.build` includes both immediate respec changes (purple added / orange removed)
+  // AND follow-up leveling nodes (cyan) so the in-game Build Planner guides future level-ups too.
+  const exportableBuild = useMemo<CharacterBuild>(() => {
+    if (!treePlan || treePlan.levelingNodes.length === 0) {
+      return treePreviewAfterBuild;
+    }
+    const main = new Set(treePreviewAfterBuild.passiveTree.allocatedNodeIds);
+    for (const lvlNode of treePlan.levelingNodes) {
+      main.add(lvlNode.id);
+    }
+    return {
+      ...treePreviewAfterBuild,
+      passiveTree: {
+        ...treePreviewAfterBuild.passiveTree,
+        allocatedNodeIds: Array.from(main),
+      },
+    };
+  }, [treePlan, treePreviewAfterBuild]);
+
   const hasActiveKey =
     selectedProvider === 'gemini'
       ? Boolean(aiSettings?.hasGeminiKey)
@@ -1135,13 +1154,15 @@ export function AiAnalysisPanel({
   };
 
   const handleExportBuild = () => {
-    const fileName = downloadBuildFile(treePreviewAfterBuild, cachedTree, 'optimizada');
-    setExportFeedback(`Archivo exportado: ${fileName}`);
-    window.setTimeout(() => setExportFeedback(null), 4000);
+    const fileName = downloadBuildFile(exportableBuild, cachedTree, 'optimizada');
+    const lvlCount = treePlan?.levelingNodes.length ?? 0;
+    const suffix = lvlCount > 0 ? ` (incluye +${lvlCount} nodos de subida de nivel)` : '';
+    setExportFeedback(`Archivo exportado: ${fileName}${suffix}`);
+    window.setTimeout(() => setExportFeedback(null), 5000);
   };
 
   const handleCopyJson = async () => {
-    const payload = exportToNativeBuildJson(treePreviewAfterBuild, cachedTree, {
+    const payload = exportToNativeBuildJson(exportableBuild, cachedTree, {
       nameSuffix: '(optimizada)',
     });
     try {
