@@ -40,9 +40,9 @@ REGLAS ANTI-ALUCINACIÓN:
 - Respeta "affixCap": si dice FULL, NO digas que tiene prefijo/sufijo libre.
 - Si "weapon1" tiene "twoHanded": true (o "weapon2" está bloqueado por arma a dos manos sin Giant's Blood), PROHIBIDO recomendar añadir un arma secundaria, escudo o focus en Off Hand / weapon2.
 - NO repitas soportes ya listados en "equipped" de la misma habilidad.
-- NO inventes gemas de soporte de resistencia (Fire/Cold/Lightning/Chaos Resistance), NO inventes "Cast on Damage"/"Cast on Hit"/"Cast when Damage Taken" ni uses nombres de PoE1 ("Increased Critical Hit Chance", "Increased Critical Hit Damage", "Concentrated Effect", "Increased Area of Effect", "Faster Attacks", "Elemental Damage with Attacks").
-- Usa SOLO nombres REALES de PoE2:
-  * Trigger/Meta gems reales: "Cast on Critical", "Cast on Elemental Ailment" (NO "Cast on Freeze/Shock/Ignite/Damage"), "Cast on Block", "Cast on Charm Use", "Cast on Dodge", "Cast on Melee Kill", "Cast on Melee Stun", "Cast on Minion Death", "Curse on Block".
+- NO inventes gemas de soporte de resistencia (Fire/Cold/Lightning/Chaos Resistance) ni triggers de PoE1 o inexistentes.
+- Usa EXCLUSIVAMENTE nombres REALES de PoE2:
+  * Trigger/Meta gems reales (lista CERRADA, no existe ninguna otra): "Cast on Critical", "Cast on Elemental Ailment", "Cast on Block", "Cast on Charm Use", "Cast on Dodge", "Cast on Melee Kill", "Cast on Melee Stun", "Cast on Minion Death", "Curse on Block".
   * Mecánica Meta-gems: en PoE2, la Spell disparada (ej. Ice Nova) Y las gemas de soporte se engarzan TODAS dentro de los 5 huecos de la Meta-gem (p. ej. Cast on Critical). Ice Nova dentro de Cast on Critical NO tiene sus propios huecos de soporte; NUNCA uses una habilidad activa (como Cold Snap / Snap) como gema de soporte.
   * Soportes reales: "Pinpoint Critical", "Supercritical", "Inexorable Critical", "Concentrated Area", "Magnified Area", "Heft", "Close Combat", "Rapid Attacks", "Rapid Casting", "Elemental Armament", "Cold Mastery", "Cold Penetration".
   * Las resistencias van en equipo/anillos (Amethyst Ring para Caos, NO Sapphire) o runas.
@@ -647,8 +647,8 @@ export function buildAiChatSystemPrompt(
 Usa únicamente mecánicas reales de PoE2:
 - Los objetos raros tienen máximo 3 prefijos y 3 sufijos (NUNCA 4P/4S).
 - NO existe Crafting Bench de PoE1, NO existen enlaces en armaduras/armas (no hables de "6-socket armor" ni de enlazar dos habilidades activas juntas en el mismo equipo). Cada habilidad activa tiene hasta 5 engarces independientes de gemas de asistencia.
-- NO existe "Cast When Damage Taken" / "CWD", "Cast on Damage", "Cast on Hit", "Cast on Freeze/Shock/Ignite" ni gemas de soporte de resistencia (Fire/Cold/Lightning/Chaos Resistance).
-- Para triggers en PoE2 usa ÚNICAMENTE los nombres EXACTOS reales: Cast on Critical, Cast on Elemental Ailment, Cast on Block, Cast on Charm Use, Cast on Dodge, Cast on Melee Kill, Cast on Melee Stun, Cast on Minion Death, Curse on Block.
+- NO existen gemas de soporte de resistencia (Fire/Cold/Lightning/Chaos Resistance).
+- Para triggers en PoE2 usa EXCLUSIVAMENTE esta lista cerrada real: Cast on Critical, Cast on Elemental Ailment, Cast on Block, Cast on Charm Use, Cast on Dodge, Cast on Melee Kill, Cast on Melee Stun, Cast on Minion Death, Curse on Block. No existe ninguna otra gema de trigger.
 - Mecánica Meta-gems PoE2: cuando uses una Meta-gem (ej. Cast on Critical), la Spell disparada (ej. Ice Nova) se engarza DENTRO de Cast on Critical y las gemas de soporte también se engarzan en Cast on Critical (NO dentro de Ice Nova). NUNCA recomiendes una Spell activa (como Cold Snap / Snap) como gema de soporte.
 - Para soportes usa ÚNICAMENTE nombres REALES de PoE2 (ej. Magnified Area, NO "Increased Area of Effect"; Concentrated Area, NO "Concentrated Effect"; Pinpoint Critical, NO "Increased Critical Hit Chance"; Supercritical, NO "Increased Critical Hit Damage"; Rapid Attacks, NO "Faster Attacks"; Elemental Armament, NO "Elemental Damage with Attacks").
 - MÁXIMO 1 propuesta por slot de equipo (nunca sugieras dos botas/anillos diferentes en la misma respuesta).

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { sendAiChatMessage, transcribeAudioForChat } from '@/core/ai/aiService';
+import { sanitizeInvalidPoE2GemMentions } from '@/core/ai/aiValidator';
 import { buildAiChatSystemPrompt } from '@/core/ai/buildDossier';
 import type { PassiveTreeData } from '@/core/passive-tree/treeData';
 import type {
@@ -512,10 +513,20 @@ export function AiChatPanel({
         })),
       });
 
+      const cleaned = sanitizeInvalidPoE2GemMentions(res.reply);
+      const correctionNote =
+        cleaned.replacements.length > 0
+          ? `\n\n**Nota del validador local:** corregido ${cleaned.replacements
+              .map((r) => `«${r.from}» → «${r.to}»`)
+              .join(', ')} (esa gema no existe en PoE2; alternativas reales: ${cleaned.replacements
+              .map((r) => r.hint)
+              .join(' / ')}).`
+          : '';
+
       const assistantMsg: AiChatMessage = {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        content: res.reply,
+        content: `${cleaned.text}${correctionNote}`,
         createdAt: new Date().toISOString(),
       };
       setMessages((prev) => [...prev, assistantMsg]);

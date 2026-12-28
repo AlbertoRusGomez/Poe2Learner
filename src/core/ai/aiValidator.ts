@@ -49,28 +49,71 @@ const FAKE_SUPPORT_GEM_PATTERNS: RegExp[] = [
   /["'«`](?:chaos|fire|cold|lightning|elemental)\s+resistance["'»`]/i,
 ];
 
-const INVALID_TRIGGER_GEM_WARNINGS: Array<{ pattern: RegExp; badName: string; hint: string }> = [
+const INVALID_TRIGGER_GEM_WARNINGS: Array<{ pattern: RegExp; badName: string; replacement: string; hint: string }> = [
   {
-    pattern: /\bcast\s+on\s+damage\b/i,
+    pattern: /\bcast[\s-]+on[\s-]+(?:damage(?:\s+taken)?|dmg)\b/gi,
     badName: 'Cast on Damage',
+    replacement: 'Cast on Elemental Ailment',
     hint: 'Cast on Elemental Ailment o Cast on Critical',
   },
   {
-    pattern: /\bcast\s+when\s+damage\s+taken\b|\bcwdt?\b/i,
+    pattern: /\bcast[\s-]+when[\s-]+damage[\s-]+taken\b|\bcwdt?\b/gi,
     badName: 'Cast when Damage Taken',
+    replacement: 'Cast on Block',
     hint: 'Cast on Block / Cast on Charm Use / Cast on Dodge',
   },
   {
-    pattern: /\bcast\s+on\s+hit\b/i,
+    pattern: /\bcast[\s-]+on[\s-]+hit\b/gi,
     badName: 'Cast on Hit',
+    replacement: 'Cast on Critical',
     hint: 'Cast on Critical o Cast on Elemental Ailment',
   },
   {
-    pattern: /\bcast\s+on\s+(?:freeze|shock|ignite)\b/i,
+    pattern: /\bcast[\s-]+on[\s-]+(?:freeze|shock|ignite)\b/gi,
     badName: 'Cast on Freeze/Shock/Ignite',
+    replacement: 'Cast on Elemental Ailment',
     hint: 'Cast on Elemental Ailment',
   },
 ];
+
+function hasInvalidTriggerGem(text: string): boolean {
+  return INVALID_TRIGGER_GEM_WARNINGS.some((rule) => {
+    rule.pattern.lastIndex = 0;
+    return rule.pattern.test(text);
+  });
+}
+
+/**
+ * Deterministically replaces hallucinated/PoE1 trigger gem names (such as
+ * "Cast on Damage", "CWDT", "Cast on Hit", "Cast on Freeze/Shock/Ignite")
+ * with valid PoE2 Meta-gem names. Used on chat replies and report prose.
+ */
+export function sanitizeInvalidPoE2GemMentions(text: string): {
+  text: string;
+  replacements: Array<{ from: string; to: string; hint: string }>;
+} {
+  let out = text;
+  const replacements: Array<{ from: string; to: string; hint: string }> = [];
+  const seen = new Set<string>();
+
+  for (const rule of INVALID_TRIGGER_GEM_WARNINGS) {
+    rule.pattern.lastIndex = 0;
+    if (rule.pattern.test(out)) {
+      rule.pattern.lastIndex = 0;
+      out = out.replace(rule.pattern, rule.replacement);
+      if (!seen.has(rule.badName)) {
+        seen.add(rule.badName);
+        replacements.push({
+          from: rule.badName,
+          to: rule.replacement,
+          hint: rule.hint,
+        });
+      }
+    }
+  }
+
+  return { text: out, replacements };
+}
 
 const ADD_ACTION_PATTERN =
   /\b(añad(?:e|ir)|agreg(?:a|ar)|equip(?:a|ar)|incluy(?:e|e|r)|incorpor(?:a|ar)|pon(?:er)?|enlaz(?:a|ar)|add|slot|link)\b/i;
@@ -450,9 +493,7 @@ export function validateAiReport(
     const isFakeResSupport = FAKE_SUPPORT_GEM_PATTERNS.some((pat) =>
       pat.test(combinedText)
     );
-    const isNonExistentTrigger = INVALID_TRIGGER_GEM_WARNINGS.some((rule) =>
-      rule.pattern.test(combinedText)
-    );
+    const isNonExistentTrigger = hasInvalidTriggerGem(combinedText);
 
     if (isFakeResSupport || isNonExistentTrigger) {
       filteredCount += 1;
@@ -650,6 +691,59 @@ export function validateAiReport(
     }
   }
 
+  if (sanitizedProposed?.skillChanges) {
+    const cleanSkillChanges = sanitizedProposed.skillChanges.filter((sc) => {
+      if (hasInvalidTriggerGem(sc.skillName)) {
+        filteredCount += 1;
+        return false;
+      }
+      return true;
+    }).map((sc) => ({
+      ...sc,
+      addSupports: sc.addSupports.filter((s) => !hasInvalidTriggerGem(s)),
+      removeSupports: sc.removeSupports.filter((s) => !hasInvalidTriggerGem(s)),
+      reason: sc.reason ? sanitizeInvalidPoE2GemMentions(sc.reason).text : sc.reason,
+    }));
+    sanitizedProposed = {
+      ...sanitizedProposed,
+      skillChanges: cleanSkillChanges,
+    };
+  }
+
+  // Sanitize any remaining non-existent trigger mentions inside report prose/summary/other sections
+  const sanitizeRecText = (rec: AiRecommendation): AiRecommendation => {
+    const sTitle = sanitizeInvalidPoE2GemMentions(rec.title);
+    const sIssue = sanitizeInvalidPoE2GemMentions(rec.currentIssue);
+    const sChange = sanitizeInvalidPoE2GemMentions(rec.recommendedChange);
+    const sImpact = sanitizeInvalidPoE2GemMentions(rec.expectedImpact);
+    const allRep = [
+      ...sTitle.replacements,
+      ...sIssue.replacements,
+      ...sChange.replacements,
+      ...sImpact.replacements,
+    ];
+    if (allRep.length === 0) return rec;
+    const warnings = [...(rec.validationWarnings ?? [])];
+    const uniqueFrom = Array.from(new Set(allRep.map((r) => `«${r.from}» → «${r.to}»`)));
+    warnings.push(`Validador local: corregido trigger inexistente (${uniqueFrom.join(', ')}).`);
+    flaggedCount += 1;
+    return {
+      ...rec,
+      title: sTitle.text,
+      currentIssue: sIssue.text,
+      recommendedChange: sChange.text,
+      expectedImpact: sImpact.text,
+      validationWarnings: warnings,
+    };
+  };
+
+  const sanitizedSummaryText = sanitizeInvalidPoE2GemMentions(report.executiveSummary).text;
+  const sanitizedStrengths = report.strengths.map((s) => sanitizeInvalidPoE2GemMentions(s).text);
+  const sanitizedWeaknesses = report.weaknesses.map((s) => sanitizeInvalidPoE2GemMentions(s).text);
+  const sanitizedQuickWins = report.quickWins.map((s) => sanitizeInvalidPoE2GemMentions(s).text);
+  const sanitizedEqRecs = equipmentRecommendations.map(sanitizeRecText);
+  const sanitizedPtRecs = passiveTreeRecommendations.map(sanitizeRecText);
+
   const summary: AiValidationSummary = {
     checked: true,
     filteredCount,
@@ -660,8 +754,12 @@ export function validateAiReport(
   return {
     report: {
       ...report,
-      equipmentRecommendations,
-      passiveTreeRecommendations,
+      executiveSummary: sanitizedSummaryText,
+      strengths: sanitizedStrengths,
+      weaknesses: sanitizedWeaknesses,
+      quickWins: sanitizedQuickWins,
+      equipmentRecommendations: sanitizedEqRecs,
+      passiveTreeRecommendations: sanitizedPtRecs,
       gemsRecommendations,
       proposedChanges: sanitizedProposed,
       validationSummary: summary,
