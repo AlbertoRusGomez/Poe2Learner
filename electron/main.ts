@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, shell } from 'electron';
+import { app, BrowserWindow, Menu, session, shell } from 'electron';
 import path from 'path';
 import { closeDatabase, getDatabase } from './db/database';
 import { seedDatabase } from './db/seed';
@@ -99,6 +99,16 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  // Allow microphone access inside the renderer when the user clicks the AI chat voice button
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+    if (permission === 'media') {
+      const mediaTypes = 'mediaTypes' in details ? details.mediaTypes ?? [] : [];
+      const audioOnly = mediaTypes.length === 0 || mediaTypes.every((t) => t === 'audio');
+      callback(audioOnly);
+      return;
+    }
+    callback(false);
+  });
   getDatabase();
   seedDatabase();
 

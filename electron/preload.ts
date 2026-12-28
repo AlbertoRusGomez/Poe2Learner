@@ -39,6 +39,7 @@ const api: Poe2ApiBridge = {
     saveReport: (report) => ipcRenderer.invoke('ai:saveReport', report),
     analyze: (request: AiAnalyzeRequest) => ipcRenderer.invoke('ai:analyze', request),
     chat: (request: AiChatRequest) => ipcRenderer.invoke('ai:chat', request),
+    transcribeAudio: (params) => ipcRenderer.invoke('ai:transcribeAudio', params),
   },
   crafting: {
     ping: () => ipcRenderer.invoke('crafting:ping'),

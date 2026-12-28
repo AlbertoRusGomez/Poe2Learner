@@ -334,6 +334,114 @@ export function registerAiIpcHandlers(): void {
   );
 
   ipcMain.handle(
+    'ai:transcribeAudio',
+    async (
+      _event,
+      params: { audioBase64: string; mimeType: string; language?: string }
+    ): Promise<IpcResult<{ text: string; provider: 'groq' }>> => {
+      try {
+        const apiKey = decryptSecret(getSetting(SETTINGS_KEYS.groqApiKey));
+        if (!apiKey) {
+          return {
+            ok: false,
+            error:
+              'Configura una API key de Groq (gratis) en Ajustes IA para usar el dictado por voz en la app de escritorio.',
+          };
+        }
+
+        const audioBuffer = Buffer.from(params.audioBase64 || '', 'base64');
+        if (audioBuffer.length === 0) {
+          return { ok: false, error: 'No se capturó audio desde el micrófono.' };
+        }
+        if (audioBuffer.length > 20 * 1024 * 1024) {
+          return { ok: false, error: 'El audio es demasiado largo (máximo 20 MB).' };
+        }
+
+        const mimeType = params.mimeType || 'audio/webm';
+        const ext = mimeType.includes('ogg')
+          ? 'ogg'
+          : mimeType.includes('mp4') || mimeType.includes('m4a')
+            ? 'm4a'
+            : mimeType.includes('wav')
+              ? 'wav'
+              : 'webm';
+        const language = params.language?.trim() || 'es';
+
+        const boundary = `----Poe2LearnerVoice${Date.now().toString(16)}`;
+        const chunks: Buffer[] = [];
+        const addField = (name: string, value: string) => {
+          chunks.push(
+            Buffer.from(
+              `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
+              'utf-8'
+            )
+          );
+        };
+        addField('model', 'whisper-large-v3-turbo');
+        addField('language', language);
+        addField('response_format', 'json');
+        chunks.push(
+          Buffer.from(
+            `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="voice.${ext}"\r\nContent-Type: ${mimeType}\r\n\r\n`,
+            'utf-8'
+          )
+        );
+        chunks.push(audioBuffer);
+        chunks.push(Buffer.from(`\r\n--${boundary}--\r\n`, 'utf-8'));
+        const body = Buffer.concat(chunks);
+
+        const res = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+          const req = https.request(
+            {
+              hostname: 'api.groq.com',
+              port: 443,
+              path: '/openai/v1/audio/transcriptions',
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${apiKey}`,
+                'Content-Type': `multipart/form-data; boundary=${boundary}`,
+                'Content-Length': body.length,
+              },
+              timeout: 45000,
+            },
+            (response) => {
+              const respChunks: Buffer[] = [];
+              response.on('data', (c: Buffer) => respChunks.push(c));
+              response.on('end', () => {
+                resolve({
+                  status: response.statusCode ?? 0,
+                  body: Buffer.concat(respChunks).toString('utf-8'),
+                });
+              });
+            }
+          );
+          req.on('timeout', () => req.destroy(new Error('Tiempo de espera agotado al transcribir audio.')));
+          req.on('error', reject);
+          req.write(body);
+          req.end();
+        });
+
+        if (res.status < 200 || res.status >= 300) {
+          return { ok: false, error: formatHttpError('Groq Whisper', res.status, res.body) };
+        }
+
+        const parsed = JSON.parse(res.body) as { text?: string };
+        const text = parsed.text?.trim() ?? '';
+        if (!text) {
+          return { ok: false, error: 'No se detectó voz clara en la grabación.' };
+        }
+
+        return { ok: true, data: { text, provider: 'groq' } };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Error al transcribir audio.',
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
     'ai:saveReport',
     (_event, report: AiAnalysisReport): IpcResult<AiAnalysisReport> => {
       try {

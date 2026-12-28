@@ -104,6 +104,11 @@ export interface Poe2ApiBridge {
     saveReport: (report: AiAnalysisReport) => Promise<IpcResult<AiAnalysisReport>>;
     analyze: (request: AiAnalyzeRequest) => Promise<IpcResult<AiAnalysisReport>>;
     chat: (request: AiChatRequest) => Promise<IpcResult<{ reply: string; provider: AiProvider; model: string }>>;
+    transcribeAudio: (params: {
+      audioBase64: string;
+      mimeType: string;
+      language?: string;
+    }) => Promise<IpcResult<{ text: string; provider: 'groq' }>>;
   };
   crafting: {
     ping: () => Promise<IpcResult<{ status: string; phase: number }>>;

@@ -472,3 +472,70 @@ export async function sendAiChatMessage(
   if (!reply) throw new Error('Groq devolvió una respuesta vacía.');
   return { reply, provider, model };
 }
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx !== -1 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('No se pudo leer el audio grabado.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function transcribeAudioForChat(
+  audioBlob: Blob,
+  language = 'es'
+): Promise<{ text: string; provider: 'groq' }> {
+  const mimeType = audioBlob.type || 'audio/webm';
+  const api = window.poe2Api;
+
+  if (api?.ai?.transcribeAudio) {
+    const audioBase64 = await blobToBase64(audioBlob);
+    const res = await api.ai.transcribeAudio({ audioBase64, mimeType, language });
+    if (!res.ok || !res.data?.text) {
+      throw new Error(res.error ?? 'No se pudo transcribir el audio.');
+    }
+    return res.data;
+  }
+
+  // Browser fallback using Groq Whisper if a key is stored in localStorage
+  const stored = readBrowserSettings();
+  if (!stored.groqApiKey) {
+    throw new Error(
+      'Configura una API key de Groq (gratis) en Ajustes IA para transcribir audio.'
+    );
+  }
+
+  const ext = mimeType.includes('ogg')
+    ? 'ogg'
+    : mimeType.includes('mp4') || mimeType.includes('m4a')
+      ? 'm4a'
+      : 'webm';
+  const form = new FormData();
+  form.append('file', audioBlob, `voice.${ext}`);
+  form.append('model', 'whisper-large-v3-turbo');
+  form.append('language', language);
+  form.append('response_format', 'json');
+
+  const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${stored.groqApiKey}`,
+    },
+    body: form,
+  });
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(formatProviderError('Groq Whisper', response.status, detail));
+  }
+
+  const json = (await response.json()) as { text?: string };
+  const text = json.text?.trim() ?? '';
+  if (!text) throw new Error('No se detectó voz clara en la grabación.');
+  return { text, provider: 'groq' };
+}
