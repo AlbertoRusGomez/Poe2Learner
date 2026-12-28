@@ -79,6 +79,7 @@ import {
   getCachedOfficialPassiveTree,
 } from '@/core/passive-tree/treeData';
 import { resolveRealPoE2SupportGem } from '@/core/gems/gemIcons';
+import rawGemMetadata from '../../../data/poe2-gem-metadata.json';
 import { getEquipmentForWeaponSet } from '@/core/stats/statsCalculator';
 import { useBuildStore } from '@/store/useBuildStore';
 import { useMarketStore } from '@/store/useMarketStore';
@@ -595,6 +596,231 @@ function InlineEquipmentPreview({
         <p className="mt-2 border-t border-poe-border/60 pt-2 text-[11px] text-zinc-400">
           {enrichedDiff.reason}
         </p>
+      )}
+    </div>
+  );
+}
+
+const GEM_METADATA_SKILLS = (rawGemMetadata as { skills: Record<string, string>; supports: Record<string, string> }).skills;
+const GEM_METADATA_SUPPORTS = (rawGemMetadata as { skills: Record<string, string>; supports: Record<string, string> }).supports;
+
+function titleCaseGem(key: string): string {
+  return key
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => {
+      if (/^(i|ii|iii|iv|v|vi)$/i.test(w)) return w.toUpperCase();
+      if (w === 'of' || w === 'the' || w === 'on' || w === 'to') return w;
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    })
+    .join(' ');
+}
+
+interface ProposedNewSkillVisual {
+  primarySkillName: string;
+  extraSkills: string[];
+  addSupports: Array<{ name: string; originalName?: string }>;
+  removeSkills: string[];
+  unverifiedNotes: string[];
+}
+
+function extractProposedNewSkillVisual(
+  build: CharacterBuild,
+  target: string | undefined,
+  recommendationText: string
+): ProposedNewSkillVisual | null {
+  const combined = `${target ?? ''} ${recommendationText}`;
+  const combinedLower = combined.toLowerCase();
+  const equippedLower = new Set(build.skills.map((s) => s.name.trim().toLowerCase()));
+
+  // 1. Find real PoE2 active/meta skills mentioned in target or recommendation (not already equipped)
+  const foundSkills: string[] = [];
+  const sortedSkillKeys = Object.keys(GEM_METADATA_SKILLS)
+    .filter((k) => k.length >= 4 && !k.startsWith('[dnt]'))
+    .sort((a, b) => b.length - a.length);
+
+  for (const key of sortedSkillKeys) {
+    if (equippedLower.has(key)) continue;
+    const pat = new RegExp(`\\b${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+    if (pat.test(combinedLower)) {
+      const display = titleCaseGem(key);
+      if (!foundSkills.some((s) => s.toLowerCase() === display.toLowerCase())) {
+        foundSkills.push(display);
+      }
+      if (foundSkills.length >= 3) break;
+    }
+  }
+
+  // 2. Find real PoE2 support gems mentioned (plus PoE1->PoE2 alias mapping)
+  const addSupports: Array<{ name: string; originalName?: string }> = [];
+  const seenSup = new Set<string>();
+  const registerSup = (rawName: string) => {
+    const resolved = resolveRealPoE2SupportGem(rawName);
+    const norm = resolved.canonicalName.toLowerCase();
+    if (!resolved.isVerifiedPoE2 && !GEM_METADATA_SUPPORTS[norm]) return;
+    if (seenSup.has(norm)) return;
+    seenSup.add(norm);
+    addSupports.push({
+      name: resolved.canonicalName,
+      originalName: resolved.originalName,
+    });
+  };
+
+  // Match explicit PoE1/alias phrases first
+  for (const aliasPhrase of [
+    'increased area of effect',
+    'concentrated effect',
+    'increased critical hit chance',
+    'increased critical hit damage',
+    'faster attacks',
+    'faster casting',
+    'melee physical damage',
+  ]) {
+    if (combinedLower.includes(aliasPhrase)) {
+      registerSup(aliasPhrase);
+    }
+  }
+
+  const sortedSupKeys = Object.keys(GEM_METADATA_SUPPORTS)
+    .filter((k) => k.length >= 5 && !/\s+(?:i|ii|iii|iv|v|vi)$/i.test(k))
+    .sort((a, b) => b.length - a.length);
+  for (const key of sortedSupKeys) {
+    if (foundSkills.some((s) => s.toLowerCase() === key)) continue;
+    const pat = new RegExp(`\\b${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+    if (pat.test(combinedLower)) {
+      registerSup(key);
+      if (addSupports.length >= 5) break;
+    }
+  }
+
+  // 3. Detect if the text asks to replace/remove an currently equipped skill
+  const removeSkills: string[] = [];
+  for (const eq of build.skills) {
+    const esc = eq.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (
+      new RegExp(
+        `(?:quit(?:a|ar)|reemplaz(?:a|ar)|sustituy(?:e|e|r)|retir(?:a|ar)|remove|replace)[^.;,\\n]{0,35}\\b${esc}\\b`,
+        'i'
+      ).test(combined)
+    ) {
+      removeSkills.push(eq.name);
+    }
+  }
+
+  // 4. Flag common unrecognised phrases if user sees them in the text
+  const unverifiedNotes: string[] = [];
+  if (/cast\s+on\s+damage/i.test(combinedLower) && !GEM_METADATA_SKILLS['cast on damage']) {
+    unverifiedNotes.push(
+      '«Cast on Damage» no existe con ese nombre en PoE2 (prueba «Cast on Critical» o «Cast on Elemental Ailment»).'
+    );
+  }
+
+  if (foundSkills.length === 0 && addSupports.length === 0) {
+    return null;
+  }
+
+  const primarySkillName = foundSkills[0] ?? addSupports[0]?.name ?? 'Nueva gema';
+  return {
+    primarySkillName,
+    extraSkills: foundSkills.slice(1),
+    addSupports,
+    removeSkills,
+    unverifiedNotes,
+  };
+}
+
+function InlineNewSkillPreview({ proposal }: { proposal: ProposedNewSkillVisual }) {
+  return (
+    <div className="mt-3 space-y-2.5 rounded-lg border border-emerald-500/30 bg-poe-panel/95 p-3.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-poe-border/70 pb-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <GemIcon name={proposal.primarySkillName} size="md" />
+          <span className="font-semibold text-zinc-100">{proposal.primarySkillName}</span>
+          <span className="inline-flex items-center gap-1 rounded border border-emerald-500/45 bg-emerald-500/15 px-1.5 py-px text-[10px] font-semibold text-emerald-300">
+            <Plus className="h-3 w-3" />
+            Nueva gema
+          </span>
+          {proposal.extraSkills.map((sk) => (
+            <span
+              key={sk}
+              className="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[11px] font-medium text-sky-200"
+            >
+              <GemIcon name={sk} size="sm" />
+              <Plus className="h-3 w-3" />
+              {sk}
+            </span>
+          ))}
+        </div>
+        <span className="text-[10px] text-zinc-400">
+          {proposal.removeSkills.length > 0
+            ? 'Sustituye habilidad equipada'
+            : 'Añadir en hueco de gema libre'}
+        </span>
+      </div>
+
+      {proposal.addSupports.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+            Soportes propuestos (+{proposal.addSupports.length})
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {proposal.addSupports.map((sup) => (
+              <span
+                key={sup.name}
+                title={
+                  sup.originalName
+                    ? `Alias mapeado desde "${sup.originalName}"`
+                    : `Soporte PoE2 verificado`
+                }
+                className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-200"
+              >
+                <GemIcon name={sup.name} size="sm" />
+                <Plus className="h-3 w-3 shrink-0" />
+                <span>{sup.name}</span>
+                {sup.originalName && (
+                  <span className="text-[9px] text-emerald-300/75">
+                    (antes: {sup.originalName})
+                  </span>
+                )}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {proposal.removeSkills.length > 0 ? (
+        <div className="space-y-1 border-t border-poe-border/60 pt-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+            Quitar de tu build actual
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {proposal.removeSkills.map((rem) => (
+              <span
+                key={rem}
+                className="inline-flex items-center gap-1.5 rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-[11px] text-red-200 line-through"
+              >
+                <GemIcon name={rem} size="sm" />
+                <Minus className="h-3 w-3 shrink-0" />
+                <span>{rem}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <p className="text-[11px] text-zinc-400">
+          No indica quitar ninguna gema equipada: añádela en un hueco libre o decide qué habilidad secundaria quieres sustituir.
+        </p>
+      )}
+
+      {proposal.unverifiedNotes.length > 0 && (
+        <div className="space-y-1 rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-200">
+          {proposal.unverifiedNotes.map((note, nIdx) => (
+            <div key={nIdx} className="flex items-start gap-1.5">
+              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-300" />
+              <span>{note}</span>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -2284,6 +2510,14 @@ export function AiAnalysisPanel({
                         const isDamageSkill = Boolean(
                           matchedSkill && (skillDpsMap[matchedSkill.name]?.dps ?? 0) > 0
                         );
+                        const newSkillProposal =
+                          !matchedSkill && !diff
+                            ? extractProposedNewSkillVisual(
+                                build,
+                                rec.target,
+                                recommendationText
+                              )
+                            : null;
 
                         return (
                           <div
@@ -2344,7 +2578,7 @@ export function AiAnalysisPanel({
                                 )}
                               </div>
 
-                              {(matchedSkill || diff) && (
+                              {(matchedSkill || diff || newSkillProposal) && (
                                 <button
                                   type="button"
                                   onClick={() => toggleCard(cardKey)}
@@ -2389,7 +2623,10 @@ export function AiAnalysisPanel({
                               </div>
                             )}
 
-                            {isExpanded && (
+                            {/* Show visual preview automatically for new-gem Chat IA cards, or on expand for existing skills */}
+                            {newSkillProposal && (rec.source === 'chat' || isExpanded) ? (
+                              <InlineNewSkillPreview proposal={newSkillProposal} />
+                            ) : isExpanded ? (
                               <InlineSkillPreview
                                 build={build}
                                 skill={matchedSkill}
@@ -2397,7 +2634,7 @@ export function AiAnalysisPanel({
                                 recommendationText={recommendationText}
                                 skillDpsMap={skillDpsMap}
                               />
-                            )}
+                            ) : null}
                           </div>
                         );
                       })}
