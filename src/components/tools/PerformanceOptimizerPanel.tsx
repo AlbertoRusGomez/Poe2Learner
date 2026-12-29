@@ -24,6 +24,10 @@ import {
 import { useBuildStore } from '@/store/useBuildStore';
 import type { PerformanceEnvironmentDto } from '@/types/ipc';
 
+function fmtCacheSize(mb: number): string {
+  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(1)} MB`;
+}
+
 export function PerformanceOptimizerPanel() {
   const currentBuild = useBuildStore((s) => s.currentBuild);
   const [env, setEnv] = useState<PerformanceEnvironmentDto | null>(null);
@@ -151,8 +155,8 @@ export function PerformanceOptimizerPanel() {
           ok: true,
           text:
             res.data.freedMb > 0
-              ? `Caché de shaders limpiada (${res.data.freedMb} MB liberados en ${res.data.removedDirs.join(', ')}). El primer mapa puede compilar shaders unos segundos.`
-              : 'No se encontró caché de shaders para limpiar.',
+              ? `Caché limpiada: ${fmtCacheSize(res.data.freedMb)} liberados (${res.data.removedDirs.join(', ')})${res.data.skippedLocked ? ` · ${res.data.skippedLocked} archivo(s) en uso omitidos` : ''}. El primer mapa recompilará shaders unos segundos.`
+              : 'No se liberaron archivos (o todos estaban en uso).',
         });
       } else {
         setStatusMsg({ ok: false, text: res.error ?? 'Error al limpiar caché de shaders.' });
@@ -240,13 +244,13 @@ export function PerformanceOptimizerPanel() {
               <div className="text-[10px] text-zinc-400">{env.hardware.freeRamGb} GB libres ahora</div>
             </div>
 
-            <div className="rounded-lg border border-poe-border bg-poe-bg p-3">
+            <div className={`rounded-lg border p-3 ${env.config.shaderCacheMb >= 10240 ? 'border-amber-500/45 bg-amber-950/20' : 'border-poe-border bg-poe-bg'}`}>
               <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-zinc-500">
                 <HardDrive className="h-3.5 w-3.5 text-purple-400" />
                 Shader Cache
               </div>
               <div className="mt-1 font-mono text-sm font-bold text-zinc-100">
-                {env.config.shaderCacheMb} MB
+                {fmtCacheSize(env.config.shaderCacheMb)}
               </div>
               <button
                 type="button"
@@ -255,7 +259,7 @@ export function PerformanceOptimizerPanel() {
                 className="mt-1 inline-flex items-center gap-1 text-[10px] text-purple-300 hover:underline disabled:opacity-40"
               >
                 <Trash2 className="h-3 w-3" />
-                Limpiar caché
+                Limpiar cachés ({env.config.cacheLocations.length})
               </button>
             </div>
           </div>
@@ -281,6 +285,34 @@ export function PerformanceOptimizerPanel() {
             <span>
               Tu build actual usa habilidades pesadas en partículas ({presetBundle.heavySkills.join(', ')}). Activar <strong>Dynamic Particle Culling</strong> y bajar <strong>Bloom / Screen-Space</strong> evita las caídas a 25–30 FPS.
             </span>
+          </div>
+        )}
+
+        {env && env.config.cacheLocations.length > 0 && (
+          <div className="mt-3 rounded-lg border border-purple-500/30 bg-purple-950/15 px-3.5 py-2.5 text-[11px]">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-purple-200">
+                Desglose de cachés de shaders ({fmtCacheSize(env.config.shaderCacheMb)})
+              </span>
+              <span className="text-[10px] text-zinc-400">
+                Consejo NVIDIA: en Panel de control NVIDIA → <em>Shader Cache Size</em> pon <strong>10 GB</strong> para evitar cachés gigantes de parches viejos.
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {env.config.cacheLocations.map((loc) => (
+                <span
+                  key={loc.id}
+                  title={loc.path}
+                  className={`rounded border px-2 py-0.5 font-mono text-[10px] ${
+                    loc.sizeMb >= 10240
+                      ? 'border-amber-500/45 bg-amber-500/15 text-amber-200'
+                      : 'border-poe-border bg-poe-bg text-zinc-300'
+                  }`}
+                >
+                  {loc.label}: {fmtCacheSize(loc.sizeMb)}
+                </span>
+              ))}
+            </div>
           </div>
         )}
 

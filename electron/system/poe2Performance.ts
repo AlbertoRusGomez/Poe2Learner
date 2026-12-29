@@ -16,6 +16,14 @@ export interface SystemHardwareInfo {
   vramSource: 'nvidia-smi' | 'inferred' | 'unknown';
 }
 
+export interface CacheLocationInfo {
+  id: string;
+  label: string;
+  path: string;
+  sizeMb: number;
+  kind: 'poe2' | 'nvidia' | 'amd' | 'd3d';
+}
+
 export interface Poe2ConfigSnapshot {
   found: boolean;
   configPath: string | null;
@@ -24,6 +32,7 @@ export interface Poe2ConfigSnapshot {
   backupAt: string | null;
   settings: Record<string, string>;
   shaderCacheMb: number;
+  cacheLocations: CacheLocationInfo[];
 }
 
 export interface PerformanceEnvironment {
@@ -204,18 +213,56 @@ function getDirSizeMb(dirPath: string): number {
   return Number((total / (1024 * 1024)).toFixed(1));
 }
 
-function getShaderCacheDirs(): string[] {
+function getCacheLocations(): CacheLocationInfo[] {
   const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-  const root = path.join(appData, 'Path of Exile 2');
-  if (!fs.existsSync(root)) return [];
-  try {
-    return fs
-      .readdirSync(root, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && /^ShaderCache/i.test(e.name))
-      .map((e) => path.join(root, e.name));
-  } catch {
-    return [];
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const out: CacheLocationInfo[] = [];
+
+  // 1. Legacy/standalone PoE2 ShaderCache* folders
+  const poeRoot = path.join(appData, 'Path of Exile 2');
+  if (fs.existsSync(poeRoot)) {
+    try {
+      for (const e of fs.readdirSync(poeRoot, { withFileTypes: true })) {
+        if (e.isDirectory() && /^ShaderCache/i.test(e.name)) {
+          const full = path.join(poeRoot, e.name);
+          out.push({
+            id: `poe2-${e.name}`,
+            label: `PoE2 ${e.name}`,
+            path: full,
+            sizeMb: getDirSizeMb(full),
+            kind: 'poe2',
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
   }
+
+  // 2. Modern driver shader caches (PoE2 DX12/Vulkan stores most shaders here)
+  const driverCandidates: Array<{ id: string; label: string; dir: string; kind: CacheLocationInfo['kind'] }> = [
+    { id: 'nvidia-dxcache', label: 'NVIDIA DXCache', dir: path.join(localAppData, 'NVIDIA', 'DXCache'), kind: 'nvidia' },
+    { id: 'nvidia-glcache', label: 'NVIDIA GLCache', dir: path.join(localAppData, 'NVIDIA', 'GLCache'), kind: 'nvidia' },
+    { id: 'amd-dxcache', label: 'AMD DxCache', dir: path.join(localAppData, 'AMD', 'DxCache'), kind: 'amd' },
+    { id: 'amd-glcache', label: 'AMD GLCache', dir: path.join(localAppData, 'AMD', 'GLCache'), kind: 'amd' },
+    { id: 'd3d-cache', label: 'Direct3D Cache', dir: path.join(localAppData, 'D3DSCache'), kind: 'd3d' },
+  ];
+
+  for (const c of driverCandidates) {
+    if (!fs.existsSync(c.dir)) continue;
+    const sizeMb = getDirSizeMb(c.dir);
+    if (sizeMb > 0) {
+      out.push({
+        id: c.id,
+        label: c.label,
+        path: c.dir,
+        sizeMb,
+        kind: c.kind,
+      });
+    }
+  }
+
+  return out;
 }
 
 export async function isPoe2ProcessRunning(): Promise<boolean> {
@@ -264,10 +311,9 @@ export async function inspectPerformanceEnvironment(
   const backupPath = getBackupPath();
   const hasBackup = fs.existsSync(backupPath);
   const backupAt = hasBackup ? fs.statSync(backupPath).mtime.toISOString() : null;
+  const cacheLocations = getCacheLocations();
   const shaderCacheMb = Number(
-    getShaderCacheDirs()
-      .reduce((sum, dir) => sum + getDirSizeMb(dir), 0)
-      .toFixed(1)
+    cacheLocations.reduce((sum, c) => sum + c.sizeMb, 0).toFixed(1)
   );
 
   return {
@@ -280,6 +326,7 @@ export async function inspectPerformanceEnvironment(
       backupAt,
       settings: configPath ? readSafePoe2Settings(configPath) : {},
       shaderCacheMb,
+      cacheLocations,
     },
   };
 }
@@ -379,19 +426,56 @@ export function restorePoe2ConfigBackup(configPath: string): void {
   fs.copyFileSync(backupPath, configPath);
 }
 
-export function clearPoe2ShaderCache(): { freedMb: number; removedDirs: string[] } {
-  const dirs = getShaderCacheDirs();
+/**
+ * Safely deletes unlocked files inside detected PoE2/GPU shader cache folders
+ * (leaving the folders themselves intact and silently skipping files locked by running apps).
+ */
+export function clearPoe2ShaderCache(): { freedMb: number; removedDirs: string[]; skippedLocked: number } {
+  const locations = getCacheLocations();
   let freedMb = 0;
+  let skippedLocked = 0;
   const removedDirs: string[] = [];
-  for (const dir of dirs) {
-    const size = getDirSizeMb(dir);
-    try {
-      fs.rmSync(dir, { recursive: true, force: true });
-      freedMb += size;
-      removedDirs.push(path.basename(dir));
-    } catch {
-      // ignore locked shader files
+
+  for (const loc of locations) {
+    if (!fs.existsSync(loc.path)) continue;
+    let freedBytes = 0;
+
+    const cleanDir = (dir: string) => {
+      try {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            cleanDir(full);
+            try {
+              fs.rmdirSync(full);
+            } catch {
+              // ignore non-empty
+            }
+          } else if (entry.isFile()) {
+            try {
+              const size = fs.statSync(full).size;
+              fs.unlinkSync(full);
+              freedBytes += size;
+            } catch {
+              skippedLocked += 1;
+            }
+          }
+        }
+      } catch {
+        skippedLocked += 1;
+      }
+    };
+
+    cleanDir(loc.path);
+    if (freedBytes > 0) {
+      freedMb += freedBytes / (1024 * 1024);
+      removedDirs.push(`${loc.label} (${(freedBytes / (1024 * 1024)).toFixed(0)} MB)`);
     }
   }
-  return { freedMb: Number(freedMb.toFixed(1)), removedDirs };
+
+  return {
+    freedMb: Number(freedMb.toFixed(1)),
+    removedDirs,
+    skippedLocked,
+  };
 }

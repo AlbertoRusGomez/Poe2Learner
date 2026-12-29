@@ -178,7 +178,7 @@ export interface Poe2ApiBridge {
       settings: Record<string, string>;
     }) => Promise<IpcResult<{ updatedKeys: string[]; env: PerformanceEnvironmentDto }>>;
     restoreBackup: (configPath: string) => Promise<IpcResult<PerformanceEnvironmentDto>>;
-    clearShaderCache: (configPath?: string | null) => Promise<IpcResult<{ freedMb: number; removedDirs: string[]; env: PerformanceEnvironmentDto }>>;
+    clearShaderCache: (configPath?: string | null) => Promise<IpcResult<{ freedMb: number; removedDirs: string[]; skippedLocked?: number; env: PerformanceEnvironmentDto }>>;
   };
 }
 
@@ -194,6 +194,14 @@ export interface SystemHardwareDto {
   vramSource: 'nvidia-smi' | 'inferred' | 'unknown';
 }
 
+export interface CacheLocationDto {
+  id: string;
+  label: string;
+  path: string;
+  sizeMb: number;
+  kind: 'poe2' | 'nvidia' | 'amd' | 'd3d';
+}
+
 export interface Poe2ConfigSnapshotDto {
   found: boolean;
   configPath: string | null;
@@ -202,6 +210,7 @@ export interface Poe2ConfigSnapshotDto {
   backupAt: string | null;
   settings: Record<string, string>;
   shaderCacheMb: number;
+  cacheLocations: CacheLocationDto[];
 }
 
 export interface PerformanceEnvironmentDto {

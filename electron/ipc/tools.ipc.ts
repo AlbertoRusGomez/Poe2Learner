@@ -202,7 +202,7 @@ export function registerToolsIpcHandlers(): void {
 
   ipcMain.handle(
     'perf:clearShaderCache',
-    async (_event, configPath?: string | null): Promise<IpcResult<{ freedMb: number; removedDirs: string[]; env: PerformanceEnvironment }>> => {
+    async (_event, configPath?: string | null): Promise<IpcResult<{ freedMb: number; removedDirs: string[]; skippedLocked: number; env: PerformanceEnvironment }>> => {
       try {
         const cleared = clearPoe2ShaderCache();
         const env = await inspectPerformanceEnvironment(configPath);
