@@ -10,6 +10,11 @@ import {
   type CharacterBuild,
   type EquipmentSlot,
 } from '../../types/build';
+import {
+  checkSupportCompatibility,
+  estimateGemAttributeReq,
+  lookupGem,
+} from '../gems/gemCatalog';
 import { isTwoHandedWeapon } from '../optimizer/buildAnalyzer';
 import {
   computeBuildConstraints,
@@ -666,7 +671,7 @@ export function validateAiReport(
             : null;
         if (projected === null || projected < 0) {
           warnings.push(
-            `Déficit de Spirit real: "${displayGemName}" (~${addCost} Spirit) cuesta más de lo que libera "${removedSpiritGem}" (~${freedCost} Spirit)${projected !== null ? `, quedando en ~${projected} Spirit libre` : ''}. Necesitas +${Math.abs(netDelta)} Spirit adicional o quitar otra gema de reserva.`
+            `Déficit de Spirit real: "${displayGemName}" (${addCost} Spirit) cuesta más de lo que libera "${removedSpiritGem}" (${freedCost} Spirit)${projected !== null ? `, quedando en ~${projected} Spirit libre` : ''}. Necesitas +${Math.abs(netDelta)} Spirit adicional o quitar otra gema de reserva.`
           );
         }
       } else if (spiritTight && !removesActiveSpiritGem) {
@@ -675,8 +680,49 @@ export function validateAiReport(
             ? `tienes ${constraints.spirit.unreserved} libre de ${constraints.spirit.total} Spirit`
             : `tienes ${constraints.spirit.spiritSkills.length} gemas de Spirit activas (~${constraints.spirit.total} total sin reserva exportada)`;
         warnings.push(
-          `Presupuesto de Spirit ajustado: ${marginText}. Para usar "${displayGemName}" (~${addCost} Spirit), libera Spirit quitando una gema de reserva real (${constraints.spirit.spiritSkills.map((s) => s.name).join(', ') || 'aura/herald'}) o añade +Spirit en equipo.`
+          `Presupuesto de Spirit ajustado: ${marginText}. Para usar "${displayGemName}" (${addCost} Spirit), libera Spirit quitando una gema de reserva real (${constraints.spirit.spiritSkills.map((s) => s.name).join(', ') || 'aura/herald'}) o añade +Spirit en equipo.`
         );
+      }
+
+      // Check real PoB2 STR/DEX/INT requirements & fromItem status for the suggested gem
+      const gemEntry = lookupGem(addedSpiritGem);
+      if (gemEntry) {
+        if (gemEntry.fromItem) {
+          warnings.push(
+            `"${gemEntry.name}" figura como habilidad otorgada por objeto (fromItem) en PoB2: no se puede engarzar como gema libre sin llevar el ítem que la concede.`
+          );
+        }
+        const reqAt20 = estimateGemAttributeReq(gemEntry, gemEntry.maxLevel ?? 20);
+        const attrDeficits: string[] = [];
+        if (reqAt20.str > constraints.attributes.str && constraints.attributes.str > 0) {
+          attrDeficits.push(`STR ${constraints.attributes.str}/${reqAt20.str}`);
+        }
+        if (reqAt20.dex > constraints.attributes.dex && constraints.attributes.dex > 0) {
+          attrDeficits.push(`DEX ${constraints.attributes.dex}/${reqAt20.dex}`);
+        }
+        if (reqAt20.int > constraints.attributes.int && constraints.attributes.int > 0) {
+          attrDeficits.push(`INT ${constraints.attributes.int}/${reqAt20.int}`);
+        }
+        if (attrDeficits.length > 0) {
+          warnings.push(
+            `Atributos insuficientes para "${gemEntry.name}" a nivel alto (${attrDeficits.join(', ')}). Tendrás que usar nivel más bajo o sumar atributos en equipo/árbol.`
+          );
+        }
+      }
+    }
+
+    // Validate support compatibility against official PoB2 tags when structured skillChanges exist
+    const matchedSkillDiff = report.proposedChanges?.skillChanges.find((sc) =>
+      recTitleLower.includes(sc.skillName.toLowerCase()) ||
+      (rec.target ?? '').toLowerCase().includes(sc.skillName.toLowerCase())
+    );
+    if (matchedSkillDiff) {
+      for (const sup of matchedSkillDiff.addSupports) {
+        const compat = checkSupportCompatibility(sup, matchedSkillDiff.skillName);
+        if (!compat.compatible && compat.reason) {
+          warnings.push(`Compatibilidad PoB2: ${compat.reason}`);
+          break;
+        }
       }
     }
 

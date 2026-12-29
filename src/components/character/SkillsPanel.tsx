@@ -10,6 +10,7 @@ import {
   getBasicOrWeaponInnateInfo,
   isSpiritGemName,
 } from '@/core/optimizer/buildConstraints';
+import { getExactSpiritCost } from '@/core/gems/gemCatalog';
 import { exportBuildToPoB2Xml } from '@/core/pob2/pob2XmlExporter';
 import { useBuildStore } from '@/store/useBuildStore';
 import type { CharacterBuild } from '@/types';
@@ -134,6 +135,7 @@ export function SkillsPanel({
               const dpsEntry = skillDpsMap[skill.name];
               const grantedInfo = grantedBySkillLower.get(skill.name.trim().toLowerCase());
               const basicInfo = getBasicOrWeaponInnateInfo(skill.name);
+              const spiritCost = !basicInfo ? getExactSpiritCost(skill.name) : 0;
               const isSpirit = !basicInfo && (skill.isSpiritSkill || isSpiritGemName(skill.name));
               return (
                 <div
@@ -169,7 +171,7 @@ export function SkillsPanel({
                             )}
                             {isSpirit && (
                               <span className="inline-flex items-center rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-px text-[9px] font-medium uppercase tracking-wide text-cyan-200">
-                                Spirit
+                                {spiritCost > 0 ? `${spiritCost} Spirit` : 'Spirit'}
                               </span>
                             )}
                             {grantedInfo && (

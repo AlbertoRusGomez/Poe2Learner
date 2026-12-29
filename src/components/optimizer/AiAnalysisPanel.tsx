@@ -46,7 +46,7 @@ import {
 } from '@/components/passive-tree/PassiveTreePreview';
 import {
   getLatestAiReport,
-  runAiAnalysis,
+  runAiAnalysisWithTools,
   saveAiReport,
   sendAiChatMessage,
 } from '@/core/ai/aiService';
@@ -1495,17 +1495,24 @@ export function AiAnalysisPanel({
         cachedTree
       );
 
-      const result = await runAiAnalysis({
-        buildId: build.id,
-        weaponSet: activeWeaponSet,
-        provider: selectedProvider,
-        model: activeModel,
-        systemPrompt: promptPayload.systemPrompt,
-        userPrompt: promptPayload.userPrompt,
-        preferences: selectedPreferences,
-        customGoal: customGoal.trim() || undefined,
-        groundedContextSummary: promptPayload.groundedContextSummary,
-      });
+      const result = await runAiAnalysisWithTools(
+        {
+          buildId: build.id,
+          weaponSet: activeWeaponSet,
+          provider: selectedProvider,
+          model: activeModel,
+          systemPrompt: promptPayload.systemPrompt,
+          userPrompt: promptPayload.userPrompt,
+          preferences: selectedPreferences,
+          customGoal: customGoal.trim() || undefined,
+          groundedContextSummary: promptPayload.groundedContextSummary,
+        },
+        { build, weaponSet: activeWeaponSet, treeData: cachedTree },
+        {
+          onToolCall: (toolName) =>
+            setStatusText(`Verificando datos reales en PoB2/GGG (${toolName})...`),
+        }
+      );
 
       setRawReport(result);
       setExpandedCards({});

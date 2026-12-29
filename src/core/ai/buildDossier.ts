@@ -21,6 +21,11 @@ import {
 } from '../../types/build';
 import type { ItemRarity } from '../../types/item';
 import {
+  estimateGemAttributeReq,
+  getExactSpiritCost,
+  lookupGem,
+} from '../gems/gemCatalog';
+import {
   computeBuildConstraints,
   formatConstraintsForPrompt,
   getBasicOrWeaponInnateInfo,
@@ -324,13 +329,28 @@ export function buildAiAnalysisPrompt(
     skills: build.skills.map((s) => {
       const granted = grantedBySkillName.get(s.name.trim().toLowerCase());
       const basicInfo = getBasicOrWeaponInnateInfo(s.name);
+      const entry = lookupGem(s.name);
+      const spiritCost = !basicInfo ? getExactSpiritCost(s.name) : 0;
       const spiritGem = !basicInfo && (s.isSpiritSkill || isSpiritGemName(s.name));
+      const req = entry && !basicInfo ? estimateGemAttributeReq(entry, s.level) : null;
       return {
         name: s.name,
         lv: s.level,
         quality: s.quality ?? null,
         ...(spiritGem ? { spiritGem: true } : {}),
+        ...(spiritCost > 0 ? { spiritCost } : {}),
+        ...(req && (req.str || req.dex || req.int)
+          ? {
+              reqAttr: {
+                ...(req.str ? { str: req.str } : {}),
+                ...(req.dex ? { dex: req.dex } : {}),
+                ...(req.int ? { int: req.int } : {}),
+              },
+            }
+          : {}),
+        ...(entry?.tagString ? { tags: entry.tagString } : {}),
         ...(basicInfo ? { innateZeroSpirit: true, cannotRemove: true } : {}),
+        ...(entry?.fromItem && !basicInfo ? { fromItem: true } : {}),
         ...(granted ? { grantedBy: `${granted.slot}:${granted.itemName}` } : {}),
         equipped: s.supports,
       };
@@ -771,10 +791,15 @@ export function buildAiChatSystemPrompt(
     .map((s) => {
       const granted = grantedBySkillName.get(s.name.trim().toLowerCase());
       const basicInfo = getBasicOrWeaponInnateInfo(s.name);
+      const entry = lookupGem(s.name);
+      const spiritCost = !basicInfo ? getExactSpiritCost(s.name) : 0;
       const tags: string[] = [];
       if (basicInfo) tags.push('BÁSICA/INNATA 0 Spirit · NO QUITAR');
+      else if (spiritCost > 0) tags.push(`${spiritCost} Spirit`);
       else if (s.isSpiritSkill || isSpiritGemName(s.name)) tags.push('SPIRIT');
       if (granted) tags.push(`INNATA de ${granted.slot}:${granted.itemName}`);
+      else if (entry?.fromItem && !basicInfo) tags.push('fromItem (de objeto)');
+      if (entry?.tagString && !basicInfo) tags.push(entry.tagString);
       return `- ${s.name} Lv${s.level}${s.quality !== undefined ? ` Q${s.quality}%` : ' (calidad no reg.)'}${s.dps ? ` ~${Math.round(s.dps)} DPS` : ''}${tags.length ? ` [${tags.join(' | ')}]` : ''}: [${s.supports.join(', ')}]`;
     })
     .join('\n');

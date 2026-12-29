@@ -2,15 +2,24 @@ import type {
   AiAnalysisReport,
   AiAnalyzeRequest,
   AiChatRequest,
+  AiChatStepMessage,
+  AiChatStepRequest,
+  AiChatStepResponse,
   AiProvider,
   AiSettingsPublic,
   AiSettingsUpdate,
+  AiToolCallPayload,
 } from '@/types';
 import {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GROQ_MODEL,
   normalizeGroqModel,
 } from '@/types/ai';
+import {
+  POE2_AI_TOOL_DECLARATIONS,
+  executePoE2Tool,
+  type AiToolExecutionContext,
+} from './aiTools';
 import { parseAiReportText } from './buildDossier';
 
 const STORAGE_KEY_SETTINGS = 'poe2.ai.settings.v1';
@@ -471,6 +480,353 @@ export async function sendAiChatMessage(
     .trim();
   if (!reply) throw new Error('Groq devolvió una respuesta vacía.');
   return { reply, provider, model };
+}
+
+async function callAiChatStep(request: AiChatStepRequest): Promise<AiChatStepResponse> {
+  const api = window.poe2Api;
+  if (api?.ai?.chatStep) {
+    const res = await api.ai.chatStep(request);
+    if (!res.ok || !res.data) {
+      throw new Error(res.error ?? 'Error al ejecutar paso con herramientas de IA.');
+    }
+    return res.data;
+  }
+
+  // Browser dev fallback (direct fetch to Groq/Gemini with native tool-calling)
+  const settings = readBrowserSettings();
+  const provider: AiProvider = request.provider ?? settings.defaultProvider;
+  const rawModel =
+    request.model?.trim() ||
+    (provider === 'gemini' ? settings.geminiModel : settings.groqModel);
+  const model = provider === 'groq' ? normalizeGroqModel(rawModel) : rawModel;
+  const apiKey = provider === 'gemini' ? settings.geminiApiKey : settings.groqApiKey;
+  if (!apiKey) {
+    throw new Error(
+      provider === 'gemini'
+        ? 'No hay API key de Google AI Studio configurada.'
+        : 'No hay API key de Groq configurada.'
+    );
+  }
+
+  if (provider === 'gemini') {
+    const contents: Array<{ role: string; parts: unknown[] }> = [];
+    for (const m of request.messages) {
+      if (m.role === 'tool') {
+        const part = {
+          functionResponse: {
+            name: m.toolName ?? 'tool',
+            response: { result: m.toolResult ?? {} },
+          },
+        };
+        const prev = contents[contents.length - 1];
+        if (prev && prev.role === 'user' && prev.parts.some((p) => typeof p === 'object' && p !== null && 'functionResponse' in p)) {
+          prev.parts.push(part);
+        } else {
+          contents.push({ role: 'user', parts: [part] });
+        }
+      } else if (m.role === 'assistant' && m.rawParts && m.rawParts.length > 0) {
+        contents.push({ role: 'model', parts: m.rawParts });
+      } else if (m.role === 'assistant' && m.toolCalls?.length) {
+        const parts: unknown[] = [];
+        if (m.content) parts.push({ text: m.content });
+        for (const tc of m.toolCalls) parts.push({ functionCall: { name: tc.name, args: tc.args ?? {} } });
+        contents.push({ role: 'model', parts });
+      } else {
+        contents.push({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content ?? '' }] });
+      }
+    }
+    const payload: Record<string, unknown> = {
+      systemInstruction: { parts: [{ text: request.systemPrompt }] },
+      contents,
+      generationConfig: {
+        temperature: request.temperature ?? 0.25,
+        ...(request.jsonMode ? { responseMimeType: 'application/json' } : {}),
+      },
+    };
+    if (request.tools?.length) {
+      payload.tools = [{ functionDeclarations: request.tools }];
+    }
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      if (response.status === 400 && request.tools?.length && /function|tool|declaration|schema/i.test(detail)) {
+        return { toolsUnsupported: true, provider, model };
+      }
+      throw new Error(formatProviderError('Google AI Studio', response.status, detail));
+    }
+    const json = (await response.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string; functionCall?: { name?: string; args?: Record<string, unknown> } }> } }>;
+    };
+    const parts = json.candidates?.[0]?.content?.parts ?? [];
+    const fnCalls = parts.filter((p) => p.functionCall?.name);
+    if (fnCalls.length > 0) {
+      return {
+        reply: parts.map((p) => p.text ?? '').join('').trim() || undefined,
+        toolCalls: fnCalls.map((p, idx) => ({
+          id: `gem_${Date.now()}_${idx}`,
+          name: p.functionCall?.name ?? '',
+          args: p.functionCall?.args ?? {},
+        })),
+        rawParts: parts,
+        provider,
+        model,
+      };
+    }
+    return { reply: parts.map((p) => p.text ?? '').join('').trim(), provider, model };
+  }
+
+  // Groq browser fallback
+  const isReasoningModel = /^openai\/gpt-oss/i.test(model);
+  const formattedMessages: Array<Record<string, unknown>> = [
+    { role: 'system', content: request.systemPrompt },
+  ];
+  for (const m of request.messages) {
+    if (m.role === 'tool') {
+      formattedMessages.push({
+        role: 'tool',
+        tool_call_id: m.toolCallId ?? 'call_0',
+        name: m.toolName ?? 'tool',
+        content: JSON.stringify(m.toolResult ?? {}),
+      });
+    } else if (m.role === 'assistant' && m.toolCalls?.length) {
+      formattedMessages.push({
+        role: 'assistant',
+        content: m.content ?? null,
+        tool_calls: m.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: 'function',
+          function: { name: tc.name, arguments: JSON.stringify(tc.args ?? {}) },
+        })),
+      });
+    } else {
+      formattedMessages.push({ role: m.role, content: m.content ?? '' });
+    }
+  }
+  const body: Record<string, unknown> = {
+    model,
+    temperature: request.temperature ?? 0.25,
+    max_completion_tokens: isReasoningModel ? 2400 : 2048,
+    messages: formattedMessages,
+  };
+  if (isReasoningModel) body.reasoning_effort = 'low';
+  if (request.tools?.length) {
+    body.tools = request.tools.map((t) => ({ type: 'function', function: t }));
+    body.tool_choice = 'auto';
+  }
+  let response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    if (response.status === 400 && isReasoningModel && detail.includes('reasoning_effort')) {
+      delete body.reasoning_effort;
+      response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify(body),
+      });
+    } else if (response.status === 400 && request.tools?.length && /tool|function_call|tool_use_failed/i.test(detail)) {
+      return { toolsUnsupported: true, provider, model };
+    } else {
+      throw new Error(formatProviderError('Groq', response.status, detail));
+    }
+  }
+  const json = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string | null; tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }> } }>;
+  };
+  const msg = json.choices?.[0]?.message;
+  const rawCalls = msg?.tool_calls ?? [];
+  if (rawCalls.length > 0) {
+    const toolCalls: AiToolCallPayload[] = rawCalls.map((tc, idx) => {
+      let args: Record<string, unknown> = {};
+      try {
+        args = tc.function?.arguments ? (JSON.parse(tc.function.arguments) as Record<string, unknown>) : {};
+      } catch {
+        args = {};
+      }
+      return { id: tc.id || `call_${Date.now()}_${idx}`, name: tc.function?.name ?? '', args };
+    }).filter((tc) => Boolean(tc.name));
+    if (toolCalls.length > 0) {
+      return {
+        reply: msg?.content ? msg.content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim() : undefined,
+        toolCalls,
+        provider,
+        model,
+      };
+    }
+  }
+  return { reply: msg?.content?.replace(/<think>[\s\S]*?<\/think>/gi, '').trim() ?? '', provider, model };
+}
+
+/**
+ * Runs a bounded multi-turn AI chat with local PoE2/PoB2 tool-calling
+ * (lookup_gem, search_gems, check_support_compatibility, simulate_spirit_swap,
+ * search_tree_nodes, get_build_constraints). Falls back seamlessly to plain chat
+ * if the selected provider/model does not support tool-calling.
+ */
+export async function sendAiChatWithTools(
+  request: AiChatRequest,
+  toolContext: AiToolExecutionContext,
+  options?: { maxRounds?: number; onToolCall?: (toolName: string) => void }
+): Promise<{ reply: string; provider: AiProvider; model: string; toolsUsed: string[] }> {
+  const maxRounds = options?.maxRounds ?? 4;
+  const toolHint = `${request.systemPrompt}\n\nTienes herramientas locales con datos OFICIALES de Path of Building 2 y el árbol GGG (lookup_gem, search_gems, check_support_compatibility, simulate_spirit_swap, search_tree_nodes, get_build_constraints). ÚSALAS antes de afirmar costes de Spirit, requisitos STR/DEX/INT, compatibilidad gema/soporte o existencia de una gema/nodo.`;
+
+  const history: AiChatStepMessage[] = request.messages.map((m) => ({
+    role: m.role,
+    content: m.content,
+  }));
+  const toolsUsed = new Set<string>();
+
+  for (let round = 0; round < maxRounds; round += 1) {
+    const step = await callAiChatStep({
+      provider: request.provider,
+      model: request.model,
+      systemPrompt: toolHint,
+      messages: history,
+      tools: POE2_AI_TOOL_DECLARATIONS,
+      temperature: 0.25,
+    });
+
+    if (step.toolsUnsupported) {
+      const plain = await sendAiChatMessage(request);
+      return { ...plain, toolsUsed: [] };
+    }
+
+    if (step.toolCalls && step.toolCalls.length > 0 && round < maxRounds - 1) {
+      history.push({
+        role: 'assistant',
+        content: step.reply,
+        toolCalls: step.toolCalls,
+        rawParts: step.rawParts,
+      });
+
+      for (const tc of step.toolCalls) {
+        toolsUsed.add(tc.name);
+        options?.onToolCall?.(tc.name);
+        const result = executePoE2Tool(tc, toolContext);
+        history.push({
+          role: 'tool',
+          toolCallId: tc.id,
+          toolName: tc.name,
+          toolResult: result,
+        });
+      }
+      continue;
+    }
+
+    const finalReply = step.reply?.trim();
+    if (!finalReply) {
+      const plain = await sendAiChatMessage(request);
+      return { ...plain, toolsUsed: Array.from(toolsUsed) };
+    }
+    return {
+      reply: finalReply,
+      provider: step.provider,
+      model: step.model,
+      toolsUsed: Array.from(toolsUsed),
+    };
+  }
+
+  const fallback = await sendAiChatMessage(request);
+  return { ...fallback, toolsUsed: Array.from(toolsUsed) };
+}
+
+/**
+ * Generates an AI Optimizer report using local PoE2/PoB2 tool-calling first
+ * (so even lighter models verify Spirit costs, attribute reqs, fromItem flags,
+ * and support compatibility before returning JSON). Falls back cleanly to
+ * `runAiAnalysis` if tools are unsupported or JSON parsing fails.
+ */
+export async function runAiAnalysisWithTools(
+  request: AiAnalyzeRequest,
+  toolContext: AiToolExecutionContext,
+  options?: { maxRounds?: number; onToolCall?: (toolName: string) => void }
+): Promise<AiAnalysisReport> {
+  const maxRounds = options?.maxRounds ?? 4;
+  const toolSystem = `${request.systemPrompt}\n\nAntes de devolver el JSON final, puedes usar las herramientas locales de PoB2/GGG (lookup_gem, search_gems, check_support_compatibility, simulate_spirit_swap, search_tree_nodes, get_build_constraints) para comprobar costes exactos de Spirit, requisitos STR/DEX/INT, fromItem y compatibilidad por tags. Cuando tengas los datos verificados, devuelve ÚNICAMENTE el JSON final válido.`;
+
+  const history: AiChatStepMessage[] = [{ role: 'user', content: request.userPrompt }];
+  let lastReply = '';
+  let usedAnyTool = false;
+
+  try {
+    for (let round = 0; round < maxRounds; round += 1) {
+      const step = await callAiChatStep({
+        provider: request.provider,
+        model: request.model,
+        systemPrompt: toolSystem,
+        messages: history,
+        tools: POE2_AI_TOOL_DECLARATIONS,
+        temperature: 0.2,
+      });
+
+      if (step.toolsUnsupported) {
+        return runAiAnalysis(request);
+      }
+
+      if (step.toolCalls && step.toolCalls.length > 0 && round < maxRounds - 1) {
+        usedAnyTool = true;
+        history.push({
+          role: 'assistant',
+          content: step.reply,
+          toolCalls: step.toolCalls,
+          rawParts: step.rawParts,
+        });
+        for (const tc of step.toolCalls) {
+          options?.onToolCall?.(tc.name);
+          const result = executePoE2Tool(tc, toolContext);
+          history.push({
+            role: 'tool',
+            toolCallId: tc.id,
+            toolName: tc.name,
+            toolResult: result,
+          });
+        }
+        continue;
+      }
+
+      if (step.reply?.trim()) {
+        lastReply = step.reply.trim();
+        break;
+      }
+    }
+
+    if (!lastReply) {
+      return runAiAnalysis(request);
+    }
+
+    const settings = await loadAiSettings();
+    const provider: AiProvider = request.provider ?? settings.defaultProvider;
+    const model =
+      request.model?.trim() ||
+      (provider === 'gemini' ? settings.geminiModel : settings.groqModel);
+    const report = parseAiReportText(lastReply, {
+      buildId: request.buildId,
+      weaponSet: request.weaponSet,
+      provider,
+      model,
+      preferences: request.preferences,
+      customGoal: request.customGoal,
+      groundedContextSummary: request.groundedContextSummary,
+    });
+    return await saveAiReport(report);
+  } catch (err) {
+    // Only fall back automatically if tool-calling returned malformed JSON or failed after tool calls
+    if (usedAnyTool) {
+      return runAiAnalysis(request);
+    }
+    throw err;
+  }
 }
 
 function blobToBase64(blob: Blob): Promise<string> {

@@ -3,6 +3,8 @@ import type {
   AiAnalysisReport,
   AiAnalyzeRequest,
   AiChatRequest,
+  AiChatStepRequest,
+  AiChatStepResponse,
   AiProvider,
   AiSettingsPublic,
   AiSettingsUpdate,
@@ -104,6 +106,7 @@ export interface Poe2ApiBridge {
     saveReport: (report: AiAnalysisReport) => Promise<IpcResult<AiAnalysisReport>>;
     analyze: (request: AiAnalyzeRequest) => Promise<IpcResult<AiAnalysisReport>>;
     chat: (request: AiChatRequest) => Promise<IpcResult<{ reply: string; provider: AiProvider; model: string }>>;
+    chatStep: (request: AiChatStepRequest) => Promise<IpcResult<AiChatStepResponse>>;
     transcribeAudio: (params: {
       audioBase64: string;
       mimeType: string;

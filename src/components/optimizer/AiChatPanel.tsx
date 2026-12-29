@@ -10,7 +10,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { sendAiChatMessage, transcribeAudioForChat } from '@/core/ai/aiService';
+import { sendAiChatWithTools, transcribeAudioForChat } from '@/core/ai/aiService';
 import { sanitizeInvalidPoE2GemMentions } from '@/core/ai/aiValidator';
 import { buildAiChatSystemPrompt } from '@/core/ai/buildDossier';
 import type { PassiveTreeData } from '@/core/passive-tree/treeData';
@@ -276,6 +276,7 @@ export function AiChatPanel({
   }));
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [activeToolName, setActiveToolName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [applyingId, setApplyingId] = useState<string | null>(null);
 
@@ -790,15 +791,19 @@ export function AiChatPanel({
         treeData,
         passiveAnalysis
       );
-      const res = await sendAiChatMessage({
-        provider,
-        model,
-        systemPrompt,
-        messages: nextHistory.slice(-10).map((m) => ({
-          role: m.role,
-          content: m.content,
-        })),
-      });
+      const res = await sendAiChatWithTools(
+        {
+          provider,
+          model,
+          systemPrompt,
+          messages: nextHistory.slice(-10).map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
+        },
+        { build, weaponSet: activeWeaponSet, treeData },
+        { onToolCall: (toolName) => setActiveToolName(toolName) }
+      );
 
       const cleaned = sanitizeInvalidPoE2GemMentions(res.reply);
       const correctionNote =
@@ -815,6 +820,7 @@ export function AiChatPanel({
         role: 'assistant',
         content: `${cleaned.text}${correctionNote}`,
         createdAt: new Date().toISOString(),
+        ...(res.toolsUsed.length > 0 ? { toolsUsed: res.toolsUsed } : {}),
       };
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
@@ -823,6 +829,7 @@ export function AiChatPanel({
       );
     } finally {
       setSending(false);
+      setActiveToolName(null);
     }
   };
 
@@ -915,6 +922,13 @@ export function AiChatPanel({
                 >
                   {msg.role === 'assistant' ? (
                     <>
+                      {msg.toolsUsed && msg.toolsUsed.length > 0 && (
+                        <div className="mb-2 flex flex-wrap items-center gap-1 text-[10px]">
+                          <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-px font-mono text-emerald-300">
+                            PoB2/GGG verificado: {msg.toolsUsed.join(' · ')}
+                          </span>
+                        </div>
+                      )}
                       <FormattedAssistantMessage content={msg.content} />
                       {onApplyToReport && (
                         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-poe-border/60 pt-2">
@@ -979,7 +993,9 @@ export function AiChatPanel({
         {sending && (
           <div className="flex items-center gap-2 text-xs text-sky-300">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Pensando...
+            {activeToolName
+              ? `Consultando datos reales PoB2 (${activeToolName})...`
+              : 'Pensando...'}
           </div>
         )}
       </div>

@@ -110,6 +110,8 @@ export interface AiChatMessage {
   role: 'user' | 'assistant';
   content: string;
   createdAt: string;
+  /** Optional list of local PoE2/PoB2 tools invoked to ground this reply. */
+  toolsUsed?: string[];
 }
 
 export interface AiChatRequest {
@@ -117,6 +119,52 @@ export interface AiChatRequest {
   model?: string;
   systemPrompt: string;
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+}
+
+export interface AiToolDeclarationParam {
+  name: string;
+  description: string;
+  parameters: {
+    type: 'object';
+    properties: Record<string, unknown>;
+    required?: string[];
+  };
+}
+
+export interface AiToolCallPayload {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
+export interface AiChatStepMessage {
+  role: 'user' | 'assistant' | 'tool';
+  content?: string;
+  toolCalls?: AiToolCallPayload[];
+  toolCallId?: string;
+  toolName?: string;
+  toolResult?: Record<string, unknown>;
+  /** Raw Gemini model parts preserved verbatim for thoughtSignature compatibility. */
+  rawParts?: unknown[];
+}
+
+export interface AiChatStepRequest {
+  provider?: AiProvider;
+  model?: string;
+  systemPrompt: string;
+  messages: AiChatStepMessage[];
+  tools?: AiToolDeclarationParam[];
+  temperature?: number;
+  jsonMode?: boolean;
+}
+
+export interface AiChatStepResponse {
+  reply?: string;
+  toolCalls?: AiToolCallPayload[];
+  rawParts?: unknown[];
+  provider: AiProvider;
+  model: string;
+  toolsUnsupported?: boolean;
 }
 
 export type AiRecommendationCategory =

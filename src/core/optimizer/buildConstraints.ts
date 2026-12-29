@@ -6,6 +6,11 @@ import {
 } from '../../types/build';
 import type { EquippedItem } from '../../types/item';
 import { resolveGemIcon } from '../gems/gemIcons';
+import {
+  getExactSpiritCost,
+  isCatalogSpiritGem,
+  lookupGem,
+} from '../gems/gemCatalog';
 import type { PassiveTreeData } from '../passive-tree/treeData';
 import { getEquipmentForWeaponSet } from '../stats/statsCalculator';
 import rawGemMetadata from '../../../data/poe2-gem-metadata.json';
@@ -173,6 +178,7 @@ export function isSpiritGemName(name: string): boolean {
   const cleaned = name.trim();
   if (!cleaned) return false;
   if (isBasicOrWeaponInnateSkill(cleaned)) return false;
+  if (isCatalogSpiritGem(cleaned)) return true;
   if (resolveGemIcon(cleaned)?.kind === 'spirit') return true;
   return /^(?:cast\s+on\s+|curse\s+on\s+|herald\s+of\s+|blasphemy\b|archmage\b|ghost\s+dance\b|charge\s+infusion\b|blink\b|arctic\s+armour\b|combat\s+frenzy\b|berserk\b|attrition\b|barkskin\b)/i.test(
     cleaned
@@ -180,12 +186,14 @@ export function isSpiritGemName(name: string): boolean {
 }
 
 /**
- * Approximate base Spirit reservation costs for common PoE2 Spirit / Meta gems
- * (used purely for local anti-hallucination deficit warnings).
+ * Returns the exact PoB2 flat Spirit reservation cost from `data/poe2-gem-catalog.json`,
+ * falling back to conservative PoE2 tier defaults only for gems missing from the catalog.
  */
 export function estimateSpiritReservation(name: string): number {
   const lower = name.trim().toLowerCase();
   if (!lower || isBasicOrWeaponInnateSkill(lower)) return 0;
+  const exact = getExactSpiritCost(name);
+  if (exact > 0) return exact;
   if (/^cast\s+on\s+(?:critical|elemental\s+ailment|minion\s+death)|^archmage\b/.test(lower)) {
     return 100;
   }
@@ -455,8 +463,21 @@ export function computeBuildConstraints(
           itemName: item.name,
           detectionSource: 'inferred',
         });
+        matched = true;
         break;
       }
+    }
+    if (matched) continue;
+
+    // Source 4: Authoritative PoB2 `fromItem = true` flag (e.g. Heart of Ice, Cast on Melee Kill)
+    const catalogEntry = lookupGem(skill.name);
+    if (catalogEntry?.fromItem && !catalogEntry.isBasicOrInnate) {
+      registerGranted({
+        skillName: skill.name,
+        slot: 'amulet',
+        itemName: 'objeto equipado (fromItem en PoB2)',
+        detectionSource: 'inferred',
+      });
     }
   }
 
