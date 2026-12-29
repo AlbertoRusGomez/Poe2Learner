@@ -89,6 +89,28 @@ const api: Poe2ApiBridge = {
     readBuildFile: (filePath: string) => ipcRenderer.invoke('pob2:readBuildFile', filePath),
     decodeCode: (code: string) => ipcRenderer.invoke('pob2:decodeCode', code),
   },
+  tracker: {
+    getState: () => ipcRenderer.invoke('tracker:getState'),
+    start: () => ipcRenderer.invoke('tracker:start'),
+    stop: () => ipcRenderer.invoke('tracker:stop'),
+    reset: () => ipcRenderer.invoke('tracker:reset'),
+    pickLogFile: () => ipcRenderer.invoke('tracker:pickLogFile'),
+    onUpdate: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, state: Parameters<typeof callback>[0]) => {
+        callback(state);
+      };
+      ipcRenderer.on('tracker:update', listener);
+      return () => {
+        ipcRenderer.removeListener('tracker:update', listener);
+      };
+    },
+  },
+  cheatsheet: {
+    toggle: () => ipcRenderer.invoke('cheatsheet:toggle'),
+    hide: () => ipcRenderer.invoke('cheatsheet:hide'),
+    getState: () => ipcRenderer.invoke('cheatsheet:getState'),
+    setShortcut: (accelerator: string) => ipcRenderer.invoke('cheatsheet:setShortcut', accelerator),
+  },
 };
 
 contextBridge.exposeInMainWorld('poe2Api', api);

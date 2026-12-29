@@ -31,7 +31,8 @@ export type AppSection =
   | 'optimizer'
   | 'crafting'
   | 'market'
-  | 'price_overlay';
+  | 'price_overlay'
+  | 'tools';
 
 export interface IpcResult<T> {
   ok: boolean;
@@ -155,4 +156,41 @@ export interface Poe2ApiBridge {
     readBuildFile: (filePath: string) => Promise<IpcResult<{ name: string; content: string }>>;
     decodeCode: (code: string) => Promise<IpcResult<string>>;
   };
+  tracker?: {
+    getState: () => Promise<IpcResult<SessionTrackerState>>;
+    start: () => Promise<IpcResult<SessionTrackerState>>;
+    stop: () => Promise<IpcResult<SessionTrackerState>>;
+    reset: () => Promise<IpcResult<SessionTrackerState>>;
+    pickLogFile: () => Promise<IpcResult<SessionTrackerState | null>>;
+    onUpdate: (callback: (state: SessionTrackerState) => void) => () => void;
+  };
+  cheatsheet?: {
+    toggle: () => Promise<IpcResult<{ visible: boolean; shortcut: string; registered: boolean }>>;
+    hide: () => Promise<IpcResult<boolean>>;
+    getState: () => Promise<IpcResult<{ visible: boolean; shortcut: string; registered: boolean }>>;
+    setShortcut: (accelerator: string) => Promise<IpcResult<{ shortcut: string; registered: boolean }>>;
+  };
+}
+
+export interface SessionTrackerEvent {
+  id: string;
+  timestamp: string;
+  kind: 'area' | 'death' | 'level_up';
+  label: string;
+  area?: string;
+}
+
+export interface SessionTrackerState {
+  running: boolean;
+  logPath: string | null;
+  logFound: boolean;
+  startedAt: string | null;
+  elapsedSeconds: number;
+  currentArea: string | null;
+  currentAreaEnteredAt: string | null;
+  mapsCompleted: number;
+  avgMapSeconds: number;
+  deaths: number;
+  levelUps: number;
+  events: SessionTrackerEvent[];
 }

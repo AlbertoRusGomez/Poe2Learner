@@ -1,6 +1,7 @@
 import {
   Bone,
   CheckCircle2,
+  Dices,
   Flame,
   FlaskConical,
   GitMerge,
@@ -28,6 +29,7 @@ import {
   type CurrencyIconKind,
 } from '@/core/crafting/currencyIcons';
 import { buildCurrencyTrade2Url } from '@/core/market/marketOpportunities';
+import { CraftingSimulatorPanel } from './CraftingSimulatorPanel';
 import { useBuildStore } from '@/store/useBuildStore';
 import { useMarketStore } from '@/store/useMarketStore';
 import type {
@@ -202,6 +204,7 @@ export function CraftingView() {
   const [materialQuotes, setMaterialQuotes] = useState<Record<string, MarketPriceQuote>>({});
   const [quotingMats, setQuotingMats] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [craftingTab, setCraftingTab] = useState<'guide' | 'simulator'>('guide');
   const isElectron = Boolean(window.poe2Api?.price?.checkMarketQuery);
 
   const slotBases = useMemo(
@@ -478,6 +481,38 @@ export function CraftingView() {
         </div>
       </div>
 
+      {/* Mode switcher: Mathematical Guide vs Interactive Sandbox Simulator */}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setCraftingTab('guide')}
+          className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition ${
+            craftingTab === 'guide'
+              ? 'border-poe-gold/60 bg-poe-gold/15 text-poe-goldBright'
+              : 'border-poe-border bg-poe-panel text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <Hammer className="h-4 w-4" />
+          Guía paso a paso
+        </button>
+        <button
+          type="button"
+          onClick={() => setCraftingTab('simulator')}
+          className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition ${
+            craftingTab === 'simulator'
+              ? 'border-sky-400/60 bg-sky-500/15 text-sky-200'
+              : 'border-poe-border bg-poe-panel text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <Dices className="h-4 w-4" />
+          Simulador interactivo (Sandbox)
+        </button>
+      </div>
+
+      {craftingTab === 'simulator' ? (
+        <CraftingSimulatorPanel initialSlot={targetSlot} />
+      ) : (
+      <>
       {/* Optimizer handoff notice */}
       {handoffBanner && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-200">
@@ -1157,6 +1192,8 @@ export function CraftingView() {
           </table>
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }

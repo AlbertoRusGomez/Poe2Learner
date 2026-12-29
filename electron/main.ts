@@ -9,6 +9,7 @@ import { registerCraftingIpcHandlers } from './ipc/crafting.ipc';
 import { registerDbIpcHandlers } from './ipc/db.ipc';
 import { registerPob2IpcHandlers } from './ipc/pob2.ipc';
 import { cleanupPriceOverlay, registerPriceIpcHandlers } from './ipc/price.ipc';
+import { cleanupTools, registerToolsIpcHandlers } from './ipc/tools.ipc';
 
 let mainWindow: BrowserWindow | null = null;
 const isSmokeTest = process.argv.includes('--smoke-test');
@@ -119,6 +120,7 @@ app.whenReady().then(() => {
   registerDbIpcHandlers();
   registerPob2IpcHandlers();
   registerPriceIpcHandlers();
+  registerToolsIpcHandlers();
 
   createWindow();
 
@@ -136,6 +138,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
+  cleanupTools();
   cleanupPriceOverlay();
   closeDatabase();
 });
