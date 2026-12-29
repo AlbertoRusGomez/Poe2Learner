@@ -679,7 +679,7 @@ export async function sendAiChatWithTools(
   options?: { maxRounds?: number; onToolCall?: (toolName: string) => void }
 ): Promise<{ reply: string; provider: AiProvider; model: string; toolsUsed: string[] }> {
   const maxRounds = options?.maxRounds ?? 4;
-  const toolHint = `${request.systemPrompt}\n\nTienes herramientas locales con datos OFICIALES de Path of Building 2 y el árbol GGG (lookup_gem, search_gems, check_support_compatibility, simulate_spirit_swap, search_tree_nodes, get_build_constraints). ÚSALAS antes de afirmar costes de Spirit, requisitos STR/DEX/INT, compatibilidad gema/soporte o existencia de una gema/nodo.`;
+  const toolHint = `${request.systemPrompt}\n\nTienes herramientas locales con datos OFICIALES de Path of Building 2 y el árbol GGG (lookup_gem, search_gems, check_support_compatibility, simulate_spirit_swap, lookup_unique, search_uniques, lookup_rune, search_runes, suggest_attribute_rebalance, search_tree_nodes, get_build_constraints). ÚSALAS antes de afirmar costes de Spirit, requisitos STR/DEX/INT, mods de únicos/runas, compatibilidad gema/soporte o existencia de una gema/nodo.`;
 
   const history: AiChatStepMessage[] = request.messages.map((m) => ({
     role: m.role,
@@ -753,7 +753,7 @@ export async function runAiAnalysisWithTools(
   options?: { maxRounds?: number; onToolCall?: (toolName: string) => void }
 ): Promise<AiAnalysisReport> {
   const maxRounds = options?.maxRounds ?? 4;
-  const toolSystem = `${request.systemPrompt}\n\nAntes de devolver el JSON final, puedes usar las herramientas locales de PoB2/GGG (lookup_gem, search_gems, check_support_compatibility, simulate_spirit_swap, search_tree_nodes, get_build_constraints) para comprobar costes exactos de Spirit, requisitos STR/DEX/INT, fromItem y compatibilidad por tags. Cuando tengas los datos verificados, devuelve ÚNICAMENTE el JSON final válido.`;
+  const toolSystem = `${request.systemPrompt}\n\nAntes de devolver el JSON final, puedes usar las herramientas locales de PoB2/GGG (lookup_gem, search_gems, check_support_compatibility, simulate_spirit_swap, lookup_unique, search_uniques, lookup_rune, search_runes, suggest_attribute_rebalance, search_tree_nodes, get_build_constraints) para comprobar costes exactos de Spirit, requisitos STR/DEX/INT, mods de únicos/runas, fromItem y compatibilidad por tags. Cuando tengas los datos verificados, devuelve ÚNICAMENTE el JSON final válido.`;
 
   const history: AiChatStepMessage[] = [{ role: 'user', content: request.userPrompt }];
   let lastReply = '';

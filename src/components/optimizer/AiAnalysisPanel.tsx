@@ -70,7 +70,10 @@ import {
   type AppliedEquipmentDiff,
   type AppliedSkillDiff,
 } from '@/core/optimizer/buildPatcher';
-import { computeBuildConstraints } from '@/core/optimizer/buildConstraints';
+import {
+  computeBuildConstraints,
+  suggestAttributeNodeRebalance,
+} from '@/core/optimizer/buildConstraints';
 import {
   estimateBuildDpsImpact,
   estimateSkillDpsDelta,
@@ -1194,6 +1197,11 @@ export function AiAnalysisPanel({
     [activeWeaponSet, build, cachedTree]
   );
 
+  const attributeRebalance = useMemo(
+    () => suggestAttributeNodeRebalance(build, activeWeaponSet, cachedTree),
+    [activeWeaponSet, build, cachedTree]
+  );
+
   // Always run the deterministic anti-hallucination validator on both fresh and cached reports.
   const report = useMemo(() => {
     if (!rawReport) return null;
@@ -2063,6 +2071,39 @@ export function AiAnalysisPanel({
                       </span>
                     )}
                   </div>
+
+                  {attributeRebalance.needed && (
+                    <div className="mt-3 rounded-lg border border-sky-500/35 bg-sky-950/20 px-3.5 py-2.5 text-[11px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-sky-200">
+                          Rebalanceo de atributos (+5 sin gastar puntos extra)
+                        </span>
+                        <span className="font-mono text-[10px] text-zinc-400">
+                          {attributeRebalance.deficits
+                            .map((d) => `${d.attr.toUpperCase()} ${d.current}/${d.required} (${d.source})`)
+                            .join(' · ')}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-zinc-300">{attributeRebalance.summary}</p>
+                      {attributeRebalance.swaps.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {attributeRebalance.swaps.slice(0, 8).map((sw) => (
+                            <span
+                              key={sw.nodeId}
+                              className="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-poe-bg px-2 py-0.5 font-mono text-[10px] text-sky-200"
+                            >
+                              #{sw.nodeId}: {sw.from.toUpperCase()} → {sw.to.toUpperCase()} (+5)
+                            </span>
+                          ))}
+                          {attributeRebalance.swaps.length > 8 && (
+                            <span className="px-1 py-0.5 font-mono text-[10px] text-zinc-400">
+                              +{attributeRebalance.swaps.length - 8} más
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {dpsImpact && (
                     <div

@@ -7,9 +7,17 @@ import {
   type GemCatalogKind,
 } from '../gems/gemCatalog';
 import {
+  getRuneEffectForSlot,
+  lookupRune,
+  lookupUnique,
+  searchRunes,
+  searchUniques,
+} from '../items/itemCatalog';
+import {
   computeBuildConstraints,
   estimateSpiritReservation,
   getBasicOrWeaponInnateInfo,
+  suggestAttributeNodeRebalance,
 } from '../optimizer/buildConstraints';
 import type { PassiveTreeData } from '../passive-tree/treeData';
 
@@ -117,6 +125,68 @@ export const POE2_AI_TOOL_DECLARATIONS: AiToolDeclaration[] = [
     name: 'get_build_constraints',
     description:
       'Devuelve las restricciones exactas actuales de la build: presupuesto de Spirit, atributos STR/DEX/INT con requisitos/margen, habilidades innatas de equipo y ataques básicos protegidos.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'lookup_unique',
+    description:
+      'Consulta en el catálogo oficial de PoB2 los mods, implícitos y habilidades otorgadas (grantedSkills) de un ítem único de PoE2.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Nombre exacto del único (ej. "Agnar", "The Pandemonius", "Coward\'s Legacy").' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'search_uniques',
+    description:
+      'Busca ítems únicos reales de PoE2 por nombre, base, efecto o habilidad otorgada.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Texto a buscar (ej. "cold penetration", "spirit", "leech").' },
+        category: { type: 'string', description: 'Categoría opcional (amulet, belt, ring, boots, gloves, body, helmet, sword, etc.).' },
+        limit: { type: 'number', description: 'Máximo de resultados (1-12, por defecto 6).' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'lookup_rune',
+    description:
+      'Consulta el efecto real de una Runa o Soul Core de PoE2 en cada slot (arma, armadura, botas, casco, guantes, etc.).',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Nombre de la runa o Soul Core (ej. "Iron Rune", "Soul Core of Citaqualotl").' },
+        slot: { type: 'string', description: 'Slot opcional (weapon1, helm, body, gloves, boots).' },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'search_runes',
+    description:
+      'Busca Runas o Soul Cores reales de PoE2 por efecto (ej. "chaos resistance", "cold", "spirit", "elemental").',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Texto a buscar en el efecto o nombre.' },
+        slot: { type: 'string', description: 'Slot opcional para mostrar el efecto exacto en esa pieza.' },
+        limit: { type: 'number', description: 'Máximo de resultados (1-12, por defecto 6).' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'suggest_attribute_rebalance',
+    description:
+      'Calcula si cambiar nodos de viaje +5 STR/DEX/INT ya asignados en el árbol resuelve déficits de atributos sin gastar puntos extra.',
     parameters: {
       type: 'object',
       properties: {},
@@ -322,6 +392,54 @@ export function executePoE2Tool(
       itemGrantedSkills: c.itemGrantedSkills,
       basicOrInnateSkills: c.basicOrInnateSkills,
     };
+  }
+
+  if (call.name === 'lookup_unique') {
+    const name = typeof args.name === 'string' ? args.name.trim() : '';
+    if (!name) return { found: false, error: 'Missing unique name' };
+    const entry = lookupUnique(name);
+    if (!entry) {
+      return { found: false, name, message: `"${name}" no aparece en el catálogo de únicos de PoB2.` };
+    }
+    return { found: true, ...entry };
+  }
+
+  if (call.name === 'search_uniques') {
+    const query = typeof args.query === 'string' ? args.query : '';
+    const category = typeof args.category === 'string' ? args.category : undefined;
+    const limit =
+      typeof args.limit === 'number' && Number.isFinite(args.limit)
+        ? Math.max(1, Math.min(12, Math.round(args.limit)))
+        : 6;
+    const items = searchUniques(query, { category, limit });
+    return { count: items.length, uniques: items };
+  }
+
+  if (call.name === 'lookup_rune') {
+    const name = typeof args.name === 'string' ? args.name.trim() : '';
+    const slot = typeof args.slot === 'string' ? args.slot.trim() : undefined;
+    if (!name) return { found: false, error: 'Missing rune name' };
+    const entry = lookupRune(name);
+    if (!entry) {
+      return { found: false, name, message: `"${name}" no aparece en el catálogo de Runas/Soul Cores de PoB2.` };
+    }
+    const slotEffect = slot ? getRuneEffectForSlot(entry.name, slot) : undefined;
+    return { found: true, ...entry, ...(slotEffect ? { slotEffect } : {}) };
+  }
+
+  if (call.name === 'search_runes') {
+    const query = typeof args.query === 'string' ? args.query : '';
+    const slot = typeof args.slot === 'string' ? args.slot.trim() : undefined;
+    const limit =
+      typeof args.limit === 'number' && Number.isFinite(args.limit)
+        ? Math.max(1, Math.min(12, Math.round(args.limit)))
+        : 6;
+    const runes = searchRunes(query, { slot, limit });
+    return { count: runes.length, runes };
+  }
+
+  if (call.name === 'suggest_attribute_rebalance') {
+    return suggestAttributeNodeRebalance(ctx.build, ctx.weaponSet, ctx.treeData) as unknown as Record<string, unknown>;
   }
 
   return { error: `Unknown tool: ${call.name}` };
