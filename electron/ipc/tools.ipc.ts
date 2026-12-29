@@ -6,6 +6,13 @@ import {
   toggleCheatsheetWindow,
 } from '../overlay/cheatsheetWindow';
 import { ClientLogWatcher, type SessionTrackerState } from '../tracker/clientLogWatcher';
+import {
+  applySafePoe2Settings,
+  clearPoe2ShaderCache,
+  inspectPerformanceEnvironment,
+  restorePoe2ConfigBackup,
+  type PerformanceEnvironment,
+} from '../system/poe2Performance';
 import type { IpcResult } from '../../src/types';
 
 let watcher: ClientLogWatcher | null = null;
@@ -120,6 +127,92 @@ export function registerToolsIpcHandlers(): void {
         data: { shortcut: currentShortcut, registered: shortcutRegistered },
         ...(ok ? {} : { error: `No se pudo registrar el atajo "${cleaned}".` }),
       };
+    }
+  );
+
+  ipcMain.handle(
+    'perf:detect',
+    async (_event, customConfigPath?: string | null): Promise<IpcResult<PerformanceEnvironment>> => {
+      try {
+        const env = await inspectPerformanceEnvironment(customConfigPath);
+        return { ok: true, data: env };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'No se pudo detectar el hardware o la configuración.',
+        };
+      }
+    }
+  );
+
+  ipcMain.handle('perf:pickConfig', async (): Promise<IpcResult<PerformanceEnvironment | null>> => {
+    try {
+      const res = await dialog.showOpenDialog({
+        title: 'Selecciona poe2_production_Config.ini',
+        filters: [{ name: 'Config INI', extensions: ['ini'] }],
+        properties: ['openFile'],
+      });
+      if (res.canceled || res.filePaths.length === 0) {
+        return { ok: true, data: null };
+      }
+      const env = await inspectPerformanceEnvironment(res.filePaths[0]);
+      return { ok: true, data: env };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'No se pudo abrir poe2_production_Config.ini',
+      };
+    }
+  });
+
+  ipcMain.handle(
+    'perf:applySettings',
+    async (
+      _event,
+      params: { configPath: string; settings: Record<string, string> }
+    ): Promise<IpcResult<{ updatedKeys: string[]; env: PerformanceEnvironment }>> => {
+      try {
+        const { updatedKeys } = applySafePoe2Settings(params.configPath, params.settings);
+        const env = await inspectPerformanceEnvironment(params.configPath);
+        return { ok: true, data: { updatedKeys, env } };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'No se pudo aplicar la configuración.',
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'perf:restoreBackup',
+    async (_event, configPath: string): Promise<IpcResult<PerformanceEnvironment>> => {
+      try {
+        restorePoe2ConfigBackup(configPath);
+        const env = await inspectPerformanceEnvironment(configPath);
+        return { ok: true, data: env };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'No se pudo restaurar la copia de seguridad.',
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'perf:clearShaderCache',
+    async (_event, configPath?: string | null): Promise<IpcResult<{ freedMb: number; removedDirs: string[]; env: PerformanceEnvironment }>> => {
+      try {
+        const cleared = clearPoe2ShaderCache();
+        const env = await inspectPerformanceEnvironment(configPath);
+        return { ok: true, data: { ...cleared, env } };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'No se pudo limpiar la caché de shaders.',
+        };
+      }
     }
   );
 }

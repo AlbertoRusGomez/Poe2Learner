@@ -170,6 +170,43 @@ export interface Poe2ApiBridge {
     getState: () => Promise<IpcResult<{ visible: boolean; shortcut: string; registered: boolean }>>;
     setShortcut: (accelerator: string) => Promise<IpcResult<{ shortcut: string; registered: boolean }>>;
   };
+  perf?: {
+    detect: (customConfigPath?: string | null) => Promise<IpcResult<PerformanceEnvironmentDto>>;
+    pickConfig: () => Promise<IpcResult<PerformanceEnvironmentDto | null>>;
+    applySettings: (params: {
+      configPath: string;
+      settings: Record<string, string>;
+    }) => Promise<IpcResult<{ updatedKeys: string[]; env: PerformanceEnvironmentDto }>>;
+    restoreBackup: (configPath: string) => Promise<IpcResult<PerformanceEnvironmentDto>>;
+    clearShaderCache: (configPath?: string | null) => Promise<IpcResult<{ freedMb: number; removedDirs: string[]; env: PerformanceEnvironmentDto }>>;
+  };
+}
+
+export interface SystemHardwareDto {
+  cpuModel: string;
+  cpuCores: number;
+  cpuThreads: number;
+  totalRamGb: number;
+  freeRamGb: number;
+  ramUsedPct: number;
+  gpuName: string;
+  vramGb: number | null;
+  vramSource: 'nvidia-smi' | 'inferred' | 'unknown';
+}
+
+export interface Poe2ConfigSnapshotDto {
+  found: boolean;
+  configPath: string | null;
+  gameRunning: boolean;
+  hasBackup: boolean;
+  backupAt: string | null;
+  settings: Record<string, string>;
+  shaderCacheMb: number;
+}
+
+export interface PerformanceEnvironmentDto {
+  hardware: SystemHardwareDto;
+  config: Poe2ConfigSnapshotDto;
 }
 
 export interface SessionTrackerEvent {

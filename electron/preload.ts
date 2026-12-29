@@ -111,6 +111,16 @@ const api: Poe2ApiBridge = {
     getState: () => ipcRenderer.invoke('cheatsheet:getState'),
     setShortcut: (accelerator: string) => ipcRenderer.invoke('cheatsheet:setShortcut', accelerator),
   },
+  perf: {
+    detect: (customConfigPath?: string | null) =>
+      ipcRenderer.invoke('perf:detect', customConfigPath),
+    pickConfig: () => ipcRenderer.invoke('perf:pickConfig'),
+    applySettings: (params: { configPath: string; settings: Record<string, string> }) =>
+      ipcRenderer.invoke('perf:applySettings', params),
+    restoreBackup: (configPath: string) => ipcRenderer.invoke('perf:restoreBackup', configPath),
+    clearShaderCache: (configPath?: string | null) =>
+      ipcRenderer.invoke('perf:clearShaderCache', configPath),
+  },
 };
 
 contextBridge.exposeInMainWorld('poe2Api', api);

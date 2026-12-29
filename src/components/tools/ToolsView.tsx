@@ -6,6 +6,7 @@ import {
   Copy,
   Eye,
   FolderOpen,
+  Gauge,
   Layers,
   MapPin,
   Pause,
@@ -30,8 +31,9 @@ import {
 import { useBuildStore } from '@/store/useBuildStore';
 import type { SessionTrackerState } from '@/types/ipc';
 import type { PriceCheckResult } from '@/types/priceOverlay';
+import { PerformanceOptimizerPanel } from './PerformanceOptimizerPanel';
 
-type ToolsTab = 'regex' | 'tracker';
+type ToolsTab = 'regex' | 'tracker' | 'perf';
 
 const REGEX_STORAGE_KEY = 'poe2.savedRegex.v1';
 const SAVED_SESSIONS_KEY = 'poe2.tracker.sessions.v1';
@@ -296,7 +298,21 @@ export function ToolsView() {
           <Activity className="h-4 w-4" />
           Session Tracker (Div/h)
         </button>
+        <button
+          type="button"
+          onClick={() => setTab('perf')}
+          className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition ${
+            tab === 'perf'
+              ? 'border-poe-gold/60 bg-poe-gold/15 text-poe-goldBright'
+              : 'border-poe-border bg-poe-panel text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          <Gauge className="h-4 w-4" />
+          Optimización PC / FPS
+        </button>
       </div>
+
+      {tab === 'perf' && <PerformanceOptimizerPanel />}
 
       {tab === 'regex' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
