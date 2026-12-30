@@ -21,6 +21,12 @@ import {
 } from '../../types/build';
 import type { ItemRarity } from '../../types/item';
 import {
+  estimateGemAttributeReq,
+  getExactSpiritCost,
+  lookupGem,
+} from '../gems/gemCatalog';
+import { getRuneEffectForSlot, lookupUnique } from '../items/itemCatalog';
+import {
   computeBuildConstraints,
   formatConstraintsForPrompt,
   getBasicOrWeaponInnateInfo,
@@ -171,6 +177,16 @@ export function buildAiAnalysisPrompt(
       const cleanSuffixes = item.suffixes.map((m) =>
         item.rarity === 'unique' ? m.text : `T${m.tier}:${m.text}`
       ).filter(isCleanModText);
+      const fallbackUnique =
+        item.rarity === 'unique' && cleanPrefixes.length === 0 && cleanSuffixes.length === 0
+          ? lookupUnique(item.name)
+          : null;
+      const effectiveImplicits =
+        cleanImplicits.length > 0 ? cleanImplicits : (fallbackUnique?.implicits ?? []);
+      const effectiveUniqueMods =
+        cleanPrefixes.length > 0 || cleanSuffixes.length > 0
+          ? [...cleanPrefixes, ...cleanSuffixes]
+          : (fallbackUnique?.mods ?? []);
       return {
         slot: slotEntry.slot,
         score: slotEntry.score,
@@ -189,7 +205,7 @@ export function buildAiAnalysisPrompt(
             }
           : {}),
         ...(slotGranted.length > 0 ? { grantsSkills: slotGranted } : {}),
-        ...(cleanImplicits.length > 0 ? { imp: cleanImplicits } : {}),
+        ...(effectiveImplicits.length > 0 ? { imp: effectiveImplicits } : {}),
         ...(item.rarity !== 'unique'
           ? {
               affixCap: `${item.prefixes.length}/3P ${item.suffixes.length}/3S (${
@@ -201,8 +217,8 @@ export function buildAiAnalysisPrompt(
               s: cleanSuffixes,
             }
           : {
-              ...(cleanPrefixes.length > 0 || cleanSuffixes.length > 0
-                ? { uniqueMods: [...cleanPrefixes, ...cleanSuffixes].slice(0, 10) }
+              ...(effectiveUniqueMods.length > 0
+                ? { uniqueMods: effectiveUniqueMods.slice(0, 10) }
                 : {}),
             }),
         ...(msMod ? { msPct: msMod.value } : {}),
@@ -213,7 +229,12 @@ export function buildAiAnalysisPrompt(
           ? { twoHanded: true, offHandOccupied: true }
           : {}),
         ...(item.runes && item.runes.length > 0
-          ? { runes: item.runes.map((r) => (r.effect ? `${r.name}: ${r.effect}` : r.name)) }
+          ? {
+              runes: item.runes.map((r) => {
+                const eff = r.effect || getRuneEffectForSlot(r.name, slotEntry.slot);
+                return eff ? `${r.name}: ${eff}` : r.name;
+              }),
+            }
           : {}),
         ...(slotEntry.issues.length > 0
           ? { issues: slotEntry.issues.map((i) => i.title) }
@@ -324,13 +345,28 @@ export function buildAiAnalysisPrompt(
     skills: build.skills.map((s) => {
       const granted = grantedBySkillName.get(s.name.trim().toLowerCase());
       const basicInfo = getBasicOrWeaponInnateInfo(s.name);
+      const entry = lookupGem(s.name);
+      const spiritCost = !basicInfo ? getExactSpiritCost(s.name) : 0;
       const spiritGem = !basicInfo && (s.isSpiritSkill || isSpiritGemName(s.name));
+      const req = entry && !basicInfo ? estimateGemAttributeReq(entry, s.level) : null;
       return {
         name: s.name,
         lv: s.level,
         quality: s.quality ?? null,
         ...(spiritGem ? { spiritGem: true } : {}),
+        ...(spiritCost > 0 ? { spiritCost } : {}),
+        ...(req && (req.str || req.dex || req.int)
+          ? {
+              reqAttr: {
+                ...(req.str ? { str: req.str } : {}),
+                ...(req.dex ? { dex: req.dex } : {}),
+                ...(req.int ? { int: req.int } : {}),
+              },
+            }
+          : {}),
+        ...(entry?.tagString ? { tags: entry.tagString } : {}),
         ...(basicInfo ? { innateZeroSpirit: true, cannotRemove: true } : {}),
+        ...(entry?.fromItem && !basicInfo ? { fromItem: true } : {}),
         ...(granted ? { grantedBy: `${granted.slot}:${granted.itemName}` } : {}),
         equipped: s.supports,
       };
@@ -699,14 +735,24 @@ export function buildAiChatSystemPrompt(
   const gearLines = EQUIPMENT_SLOTS.map((slot) => {
     const item = equipment[slot];
     if (!item) return `- ${slot}: vacío`;
-    const mods = [
+    const explicitMods = [
       ...item.implicits.map((m) => `[Imp] ${m.text}`),
       ...item.prefixes.map((m) => m.text),
       ...item.suffixes.map((m) => m.text),
     ].filter(isCleanModText);
-    const runeTexts = (item.runes ?? []).map((r) =>
-      r.effect ? `${r.name} (${r.effect})` : r.name
-    );
+    const fallbackUnique =
+      item.rarity === 'unique' && explicitMods.length === 0 ? lookupUnique(item.name) : null;
+    const mods =
+      explicitMods.length > 0
+        ? explicitMods
+        : [
+            ...(fallbackUnique?.implicits ?? []).map((t) => `[Imp] ${t}`),
+            ...(fallbackUnique?.mods ?? []),
+          ];
+    const runeTexts = (item.runes ?? []).map((r) => {
+      const eff = r.effect || getRuneEffectForSlot(r.name, slot);
+      return eff ? `${r.name} (${eff})` : r.name;
+    });
     const parts: string[] = [
       `${item.name} (${item.rarity}, ${item.baseType}, iLvl ${item.ilvl}, ${item.prefixes.length}P/${item.suffixes.length}S)`,
     ];
@@ -771,10 +817,15 @@ export function buildAiChatSystemPrompt(
     .map((s) => {
       const granted = grantedBySkillName.get(s.name.trim().toLowerCase());
       const basicInfo = getBasicOrWeaponInnateInfo(s.name);
+      const entry = lookupGem(s.name);
+      const spiritCost = !basicInfo ? getExactSpiritCost(s.name) : 0;
       const tags: string[] = [];
       if (basicInfo) tags.push('BÁSICA/INNATA 0 Spirit · NO QUITAR');
+      else if (spiritCost > 0) tags.push(`${spiritCost} Spirit`);
       else if (s.isSpiritSkill || isSpiritGemName(s.name)) tags.push('SPIRIT');
       if (granted) tags.push(`INNATA de ${granted.slot}:${granted.itemName}`);
+      else if (entry?.fromItem && !basicInfo) tags.push('fromItem (de objeto)');
+      if (entry?.tagString && !basicInfo) tags.push(entry.tagString);
       return `- ${s.name} Lv${s.level}${s.quality !== undefined ? ` Q${s.quality}%` : ' (calidad no reg.)'}${s.dps ? ` ~${Math.round(s.dps)} DPS` : ''}${tags.length ? ` [${tags.join(' | ')}]` : ''}: [${s.supports.join(', ')}]`;
     })
     .join('\n');

@@ -29,6 +29,10 @@ const SECTION_TITLES: Record<AppSection, { title: string; desc: string }> = {
     title: 'Price Overlay',
     desc: 'Verificación de precios en Trade2 y veredicto NPC vs Mercado',
   },
+  tools: {
+    title: 'Herramientas In-Game',
+    desc: 'Generador de Regex, Cheat-Sheet Overlay (F6) y Session Tracker (Div/h)',
+  },
 };
 
 export function Topbar() {

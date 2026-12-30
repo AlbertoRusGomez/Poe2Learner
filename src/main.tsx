@@ -2,10 +2,19 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { OverlayBadgeWindow } from './components/price-overlay/OverlayBadgeWindow';
+import { CheatsheetOverlayWindow } from './components/tools/CheatsheetOverlayWindow';
 import './index.css';
 
-const isOverlayRoute = window.location.hash === '#/overlay';
+const hash = window.location.hash;
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>{isOverlayRoute ? <OverlayBadgeWindow /> : <App />}</StrictMode>
+  <StrictMode>
+    {hash === '#/overlay' ? (
+      <OverlayBadgeWindow />
+    ) : hash === '#/cheatsheet' ? (
+      <CheatsheetOverlayWindow />
+    ) : (
+      <App />
+    )}
+  </StrictMode>
 );

@@ -8,9 +8,12 @@ import {
   type AiAnalysisReport,
   type AiAnalyzeRequest,
   type AiChatRequest,
+  type AiChatStepRequest,
+  type AiChatStepResponse,
   type AiProvider,
   type AiSettingsPublic,
   type AiSettingsUpdate,
+  type AiToolCallPayload,
   type IpcResult,
 } from '../../src/types';
 import { getDatabase } from '../db/database';
@@ -589,6 +592,281 @@ export function registerAiIpcHandlers(): void {
       }
     }
   );
+
+  ipcMain.handle(
+    'ai:chatStep',
+    async (
+      _event,
+      request: AiChatStepRequest
+    ): Promise<IpcResult<AiChatStepResponse>> => {
+      try {
+        const settings = readPublicSettings();
+        const provider: AiProvider = request.provider ?? settings.defaultProvider;
+        const rawModel =
+          request.model?.trim() ||
+          (provider === 'gemini' ? settings.geminiModel : settings.groqModel);
+        const model = provider === 'groq' ? normalizeGroqModel(rawModel) : rawModel;
+        const secretKey = decryptSecret(
+          getSetting(
+            provider === 'gemini' ? SETTINGS_KEYS.geminiApiKey : SETTINGS_KEYS.groqApiKey
+          )
+        );
+
+        if (!secretKey) {
+          return {
+            ok: false,
+            error:
+              provider === 'gemini'
+                ? 'No hay API key de Google AI Studio guardada. Añádela en Ajustes IA.'
+                : 'No hay API key de Groq guardada. Añádela en Ajustes IA o selecciona Google AI Studio.',
+          };
+        }
+
+        const data =
+          provider === 'gemini'
+            ? await callGeminiChatStep(secretKey, model, request)
+            : await callGroqChatStep(secretKey, model, request);
+
+        return { ok: true, data: { ...data, provider, model } };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'AI tool step failed',
+        };
+      }
+    }
+  );
+}
+
+async function callGroqChatStep(
+  apiKey: string,
+  model: string,
+  request: AiChatStepRequest
+): Promise<Omit<AiChatStepResponse, 'provider' | 'model'>> {
+  const isReasoningModel = /^openai\/gpt-oss/i.test(model);
+  const formattedMessages: Array<Record<string, unknown>> = [
+    { role: 'system', content: request.systemPrompt },
+  ];
+
+  for (const m of request.messages) {
+    if (m.role === 'tool') {
+      formattedMessages.push({
+        role: 'tool',
+        tool_call_id: m.toolCallId ?? 'call_0',
+        name: m.toolName ?? 'tool',
+        content: JSON.stringify(m.toolResult ?? {}),
+      });
+    } else if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
+      formattedMessages.push({
+        role: 'assistant',
+        content: m.content ?? null,
+        tool_calls: m.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: 'function',
+          function: { name: tc.name, arguments: JSON.stringify(tc.args ?? {}) },
+        })),
+      });
+    } else {
+      formattedMessages.push({ role: m.role, content: m.content ?? '' });
+    }
+  }
+
+  const payload: Record<string, unknown> = {
+    model,
+    temperature: request.temperature ?? 0.25,
+    max_completion_tokens: isReasoningModel ? 2400 : 2048,
+    messages: formattedMessages,
+  };
+  if (isReasoningModel) {
+    payload.reasoning_effort = 'low';
+  }
+  if (request.tools && request.tools.length > 0) {
+    payload.tools = request.tools.map((t) => ({
+      type: 'function',
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters,
+      },
+    }));
+    payload.tool_choice = 'auto';
+  }
+
+  let res = await httpsPostJson(
+    'https://api.groq.com/openai/v1/chat/completions',
+    { Authorization: `Bearer ${apiKey}` },
+    payload
+  );
+
+  if (res.status === 400 && isReasoningModel && res.body.includes('reasoning_effort')) {
+    delete payload.reasoning_effort;
+    res = await httpsPostJson(
+      'https://api.groq.com/openai/v1/chat/completions',
+      { Authorization: `Bearer ${apiKey}` },
+      payload
+    );
+  }
+
+  if (
+    res.status === 400 &&
+    request.tools?.length &&
+    /tool|function_call|tool_use_failed/i.test(res.body)
+  ) {
+    return { toolsUnsupported: true };
+  }
+
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(formatHttpError('Groq', res.status, res.body));
+  }
+
+  const parsed = JSON.parse(res.body) as {
+    choices?: Array<{
+      message?: {
+        content?: string | null;
+        tool_calls?: Array<{
+          id?: string;
+          function?: { name?: string; arguments?: string };
+        }>;
+      };
+    }>;
+  };
+  const msg = parsed.choices?.[0]?.message;
+  const rawCalls = msg?.tool_calls ?? [];
+  if (rawCalls.length > 0) {
+    const toolCalls: AiToolCallPayload[] = rawCalls.map((tc, idx) => {
+      let args: Record<string, unknown> = {};
+      try {
+        args = tc.function?.arguments ? (JSON.parse(tc.function.arguments) as Record<string, unknown>) : {};
+      } catch {
+        args = {};
+      }
+      return {
+        id: tc.id || `call_${Date.now()}_${idx}`,
+        name: tc.function?.name ?? '',
+        args,
+      };
+    }).filter((tc) => Boolean(tc.name));
+    if (toolCalls.length > 0) {
+      return {
+        reply: msg?.content ? msg.content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim() : undefined,
+        toolCalls,
+      };
+    }
+  }
+
+  const content = msg?.content?.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  if (!content) {
+    throw new Error('Groq devolvió una respuesta vacía.');
+  }
+  return { reply: content };
+}
+
+async function callGeminiChatStep(
+  apiKey: string,
+  model: string,
+  request: AiChatStepRequest
+): Promise<Omit<AiChatStepResponse, 'provider' | 'model'>> {
+  const contents: Array<{ role: string; parts: unknown[] }> = [];
+  for (const m of request.messages) {
+    if (m.role === 'tool') {
+      const part = {
+        functionResponse: {
+          name: m.toolName ?? 'tool',
+          response: { result: m.toolResult ?? {} },
+        },
+      };
+      const prev = contents[contents.length - 1];
+      if (prev && prev.role === 'user' && Array.isArray(prev.parts) && prev.parts.some((p) => typeof p === 'object' && p !== null && 'functionResponse' in p)) {
+        prev.parts.push(part);
+      } else {
+        contents.push({ role: 'user', parts: [part] });
+      }
+    } else if (m.role === 'assistant' && m.rawParts && m.rawParts.length > 0) {
+      contents.push({ role: 'model', parts: m.rawParts });
+    } else if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
+      const parts: unknown[] = [];
+      if (m.content) parts.push({ text: m.content });
+      for (const tc of m.toolCalls) {
+        parts.push({ functionCall: { name: tc.name, args: tc.args ?? {} } });
+      }
+      contents.push({ role: 'model', parts });
+    } else {
+      contents.push({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content ?? '' }],
+      });
+    }
+  }
+
+  const payload: Record<string, unknown> = {
+    systemInstruction: { parts: [{ text: request.systemPrompt }] },
+    contents,
+    generationConfig: {
+      temperature: request.temperature ?? 0.25,
+      ...(request.jsonMode ? { responseMimeType: 'application/json' } : {}),
+    },
+  };
+  if (request.tools && request.tools.length > 0) {
+    payload.tools = [
+      {
+        functionDeclarations: request.tools.map((t) => ({
+          name: t.name,
+          description: t.description,
+          parameters: t.parameters,
+        })),
+      },
+    ];
+  }
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const res = await httpsPostJson(url, {}, payload);
+
+  if (
+    res.status === 400 &&
+    request.tools?.length &&
+    /function|tool|declaration|schema/i.test(res.body)
+  ) {
+    return { toolsUnsupported: true };
+  }
+
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(formatHttpError('Google AI Studio', res.status, res.body));
+  }
+
+  const parsed = JSON.parse(res.body) as {
+    candidates?: Array<{
+      content?: {
+        parts?: Array<{
+          text?: string;
+          functionCall?: { name?: string; args?: Record<string, unknown> };
+        }>;
+      };
+    }>;
+  };
+  const parts = parsed.candidates?.[0]?.content?.parts ?? [];
+  const fnCalls = parts.filter((p) => p.functionCall?.name);
+  if (fnCalls.length > 0) {
+    const toolCalls: AiToolCallPayload[] = fnCalls.map((p, idx) => ({
+      id: `gem_${Date.now()}_${idx}`,
+      name: p.functionCall?.name ?? '',
+      args: p.functionCall?.args ?? {},
+    }));
+    const textPart = parts.map((p) => p.text ?? '').join('').trim();
+    return {
+      reply: textPart || undefined,
+      toolCalls,
+      rawParts: parts,
+    };
+  }
+
+  const content = parts.map((p) => p.text ?? '').join('').trim();
+  if (!content) {
+    throw new Error('Google AI Studio devolvió una respuesta vacía.');
+  }
+  return { reply: content };
 }
 
 async function callGroqChat(

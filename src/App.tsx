@@ -8,6 +8,7 @@ import { StatusBar } from '@/components/layout/StatusBar';
 import { Topbar } from '@/components/layout/Topbar';
 import { OptimizerView } from '@/components/optimizer/OptimizerView';
 import { PriceOverlayView } from '@/components/price-overlay/PriceOverlayView';
+import { ToolsView } from '@/components/tools/ToolsView';
 import { useBuildStore } from '@/store/useBuildStore';
 
 export function App() {
@@ -35,6 +36,7 @@ export function App() {
           {activeSection === 'crafting' && <CraftingView />}
           {activeSection === 'market' && <MarketProfitView />}
           {activeSection === 'price_overlay' && <PriceOverlayView />}
+          {activeSection === 'tools' && <ToolsView />}
         </main>
 
         <StatusBar />

@@ -3,6 +3,7 @@ import type {
   ActiveWeaponSet,
   AiAnalyzeRequest,
   AiChatRequest,
+  AiChatStepRequest,
   AiProvider,
   AiSettingsUpdate,
   CharacterBuild,
@@ -39,6 +40,7 @@ const api: Poe2ApiBridge = {
     saveReport: (report) => ipcRenderer.invoke('ai:saveReport', report),
     analyze: (request: AiAnalyzeRequest) => ipcRenderer.invoke('ai:analyze', request),
     chat: (request: AiChatRequest) => ipcRenderer.invoke('ai:chat', request),
+    chatStep: (request: AiChatStepRequest) => ipcRenderer.invoke('ai:chatStep', request),
     transcribeAudio: (params) => ipcRenderer.invoke('ai:transcribeAudio', params),
   },
   crafting: {
@@ -86,6 +88,38 @@ const api: Poe2ApiBridge = {
     listLocalBuilds: () => ipcRenderer.invoke('pob2:listLocalBuilds'),
     readBuildFile: (filePath: string) => ipcRenderer.invoke('pob2:readBuildFile', filePath),
     decodeCode: (code: string) => ipcRenderer.invoke('pob2:decodeCode', code),
+  },
+  tracker: {
+    getState: () => ipcRenderer.invoke('tracker:getState'),
+    start: () => ipcRenderer.invoke('tracker:start'),
+    stop: () => ipcRenderer.invoke('tracker:stop'),
+    reset: () => ipcRenderer.invoke('tracker:reset'),
+    pickLogFile: () => ipcRenderer.invoke('tracker:pickLogFile'),
+    onUpdate: (callback) => {
+      const listener = (_event: Electron.IpcRendererEvent, state: Parameters<typeof callback>[0]) => {
+        callback(state);
+      };
+      ipcRenderer.on('tracker:update', listener);
+      return () => {
+        ipcRenderer.removeListener('tracker:update', listener);
+      };
+    },
+  },
+  cheatsheet: {
+    toggle: () => ipcRenderer.invoke('cheatsheet:toggle'),
+    hide: () => ipcRenderer.invoke('cheatsheet:hide'),
+    getState: () => ipcRenderer.invoke('cheatsheet:getState'),
+    setShortcut: (accelerator: string) => ipcRenderer.invoke('cheatsheet:setShortcut', accelerator),
+  },
+  perf: {
+    detect: (customConfigPath?: string | null) =>
+      ipcRenderer.invoke('perf:detect', customConfigPath),
+    pickConfig: () => ipcRenderer.invoke('perf:pickConfig'),
+    applySettings: (params: { configPath: string; settings: Record<string, string> }) =>
+      ipcRenderer.invoke('perf:applySettings', params),
+    restoreBackup: (configPath: string) => ipcRenderer.invoke('perf:restoreBackup', configPath),
+    clearShaderCache: (configPath?: string | null) =>
+      ipcRenderer.invoke('perf:clearShaderCache', configPath),
   },
 };
 

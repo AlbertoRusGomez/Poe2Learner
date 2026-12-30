@@ -1,11 +1,19 @@
 import {
   EQUIPMENT_SLOTS,
   type ActiveWeaponSet,
+  type AttributeChoice,
   type CharacterBuild,
   type EquipmentSlot,
 } from '../../types/build';
 import type { EquippedItem } from '../../types/item';
 import { resolveGemIcon } from '../gems/gemIcons';
+import {
+  estimateGemAttributeReq,
+  getExactSpiritCost,
+  isCatalogSpiritGem,
+  lookupGem,
+} from '../gems/gemCatalog';
+import { getRuneEffectForSlot, lookupUnique } from '../items/itemCatalog';
 import type { PassiveTreeData } from '../passive-tree/treeData';
 import { getEquipmentForWeaponSet } from '../stats/statsCalculator';
 import rawGemMetadata from '../../../data/poe2-gem-metadata.json';
@@ -173,6 +181,7 @@ export function isSpiritGemName(name: string): boolean {
   const cleaned = name.trim();
   if (!cleaned) return false;
   if (isBasicOrWeaponInnateSkill(cleaned)) return false;
+  if (isCatalogSpiritGem(cleaned)) return true;
   if (resolveGemIcon(cleaned)?.kind === 'spirit') return true;
   return /^(?:cast\s+on\s+|curse\s+on\s+|herald\s+of\s+|blasphemy\b|archmage\b|ghost\s+dance\b|charge\s+infusion\b|blink\b|arctic\s+armour\b|combat\s+frenzy\b|berserk\b|attrition\b|barkskin\b)/i.test(
     cleaned
@@ -180,12 +189,14 @@ export function isSpiritGemName(name: string): boolean {
 }
 
 /**
- * Approximate base Spirit reservation costs for common PoE2 Spirit / Meta gems
- * (used purely for local anti-hallucination deficit warnings).
+ * Returns the exact PoB2 flat Spirit reservation cost from `data/poe2-gem-catalog.json`,
+ * falling back to conservative PoE2 tier defaults only for gems missing from the catalog.
  */
 export function estimateSpiritReservation(name: string): number {
   const lower = name.trim().toLowerCase();
   if (!lower || isBasicOrWeaponInnateSkill(lower)) return 0;
+  const exact = getExactSpiritCost(name);
+  if (exact > 0) return exact;
   if (/^cast\s+on\s+(?:critical|elemental\s+ailment|minion\s+death)|^archmage\b/.test(lower)) {
     return 100;
   }
@@ -252,13 +263,19 @@ export function parseAttributeDeltaFromText(text: string): AttributeTotals {
   return totals;
 }
 
-function sumItemAttributes(item: EquippedItem): AttributeTotals {
+function sumItemAttributes(item: EquippedItem, slot: EquipmentSlot): AttributeTotals {
   const total: AttributeTotals = { str: 0, dex: 0, int: 0 };
+  const hasExplicitMods =
+    item.implicits.length > 0 || item.prefixes.length > 0 || item.suffixes.length > 0;
+  const fallbackUnique =
+    item.rarity === 'unique' && !hasExplicitMods ? lookupUnique(item.name) : null;
   const lines: string[] = [
     ...item.implicits.map((m) => m.text),
     ...item.prefixes.map((m) => m.text),
     ...item.suffixes.map((m) => m.text),
-    ...(item.runes ?? []).map((r) => r.effect ?? ''),
+    ...(fallbackUnique?.implicits ?? []),
+    ...(fallbackUnique?.mods ?? []),
+    ...(item.runes ?? []).map((r) => r.effect || getRuneEffectForSlot(r.name, slot) || ''),
   ];
   for (const line of lines) {
     const delta = parseAttributeDeltaFromText(line);
@@ -348,11 +365,17 @@ export function computeBuildConstraints(
       });
     }
 
+    const hasExplicitMods =
+      item.implicits.length > 0 || item.prefixes.length > 0 || item.suffixes.length > 0;
+    const fallbackUnique =
+      item.rarity === 'unique' && !hasExplicitMods ? lookupUnique(item.name) : null;
     const lines: string[] = [
       ...item.implicits.map((m) => m.text),
       ...item.prefixes.map((m) => m.text),
       ...item.suffixes.map((m) => m.text),
-      ...(item.runes ?? []).map((r) => r.effect ?? ''),
+      ...(fallbackUnique?.implicits ?? []),
+      ...(fallbackUnique?.mods ?? []),
+      ...(item.runes ?? []).map((r) => r.effect || getRuneEffectForSlot(r.name, slot) || ''),
     ];
     for (const line of lines) {
       const sp = parseFlatSpiritFromText(line);
@@ -367,7 +390,7 @@ export function computeBuildConstraints(
       }
     }
 
-    const slotAttrs = sumItemAttributes(item);
+    const slotAttrs = sumItemAttributes(item, slot);
     gearAttrSum.str += slotAttrs.str;
     gearAttrSum.dex += slotAttrs.dex;
     gearAttrSum.int += slotAttrs.int;
@@ -420,13 +443,15 @@ export function computeBuildConstraints(
       continue;
     }
 
-    // Source 2: Item `grantedSkills` or "Grants Skill / Grants Level X ..." mod lines
+    // Source 2: Item `grantedSkills`, unique catalog (`poe2-uniques-catalog.json`), or "Grants Level X ..." mod lines
     let matched = false;
     for (const slot of EQUIPMENT_SLOTS) {
       const item = equipment[slot];
       if (!item) continue;
+      const uniqueEntry = item.rarity === 'unique' ? lookupUnique(item.name) : null;
       const declared = [
         ...(item.grantedSkills ?? []),
+        ...(uniqueEntry?.grantedSkills ?? []),
         ...item.implicits.map((m) => extractGrantedSkillFromModLine(m.text)).filter((v): v is string => Boolean(v)),
         ...item.prefixes.map((m) => extractGrantedSkillFromModLine(m.text)).filter((v): v is string => Boolean(v)),
         ...item.suffixes.map((m) => extractGrantedSkillFromModLine(m.text)).filter((v): v is string => Boolean(v)),
@@ -436,7 +461,11 @@ export function computeBuildConstraints(
           skillName: skill.name,
           slot,
           itemName: item.name,
-          detectionSource: 'mod_text',
+          detectionSource: uniqueEntry?.grantedSkills?.some(
+            (g) => g.toLowerCase() === skill.name.trim().toLowerCase()
+          )
+            ? 'pob2'
+            : 'mod_text',
         });
         matched = true;
         break;
@@ -455,8 +484,21 @@ export function computeBuildConstraints(
           itemName: item.name,
           detectionSource: 'inferred',
         });
+        matched = true;
         break;
       }
+    }
+    if (matched) continue;
+
+    // Source 4: Authoritative PoB2 `fromItem = true` flag (e.g. Heart of Ice, Cast on Melee Kill)
+    const catalogEntry = lookupGem(skill.name);
+    if (catalogEntry?.fromItem && !catalogEntry.isBasicOrInnate) {
+      registerGranted({
+        skillName: skill.name,
+        slot: 'amulet',
+        itemName: 'objeto equipado (fromItem en PoB2)',
+        detectionSource: 'inferred',
+      });
     }
   }
 
@@ -623,4 +665,184 @@ export function formatConstraintsForPrompt(c: BuildConstraintsSummary): string {
     `- Ataques básicos / innatas de arma (0 Spirit, PROHIBIDO quitar o reemplazar): ${basicInnateText}`,
     `- Habilidades innatas otorgadas por equipo (NO quitar sin sustituir esa pieza): ${grantedText}`,
   ].join('\n');
+}
+
+export interface AttributeRebalanceSwap {
+  nodeId: number;
+  from: AttributeChoice;
+  to: AttributeChoice;
+  amount: 5;
+}
+
+export interface AttributeRebalanceDeficit {
+  attr: AttributeChoice;
+  current: number;
+  required: number;
+  missing: number;
+  source: string;
+}
+
+export interface AttributeRebalanceSurplus {
+  attr: AttributeChoice;
+  current: number;
+  required: number;
+  slack: number;
+}
+
+export interface AttributeRebalancePlan {
+  needed: boolean;
+  summary: string;
+  deficits: AttributeRebalanceDeficit[];
+  surpluses: AttributeRebalanceSurplus[];
+  swaps: AttributeRebalanceSwap[];
+  netDelta: AttributeTotals;
+  projected: AttributeTotals;
+}
+
+/**
+ * Deterministically checks whether swapping existing `+5 STR/DEX/INT` travel nodes
+ * in `passiveTree.attributeSelections` resolves attribute deficits (with 0 extra passive points).
+ * Combines PoB2 `ReqStr`/`ReqDex`/`ReqInt` and equipped gem requirements.
+ */
+export function suggestAttributeNodeRebalance(
+  build: CharacterBuild,
+  weaponSet: ActiveWeaponSet = 1,
+  treeData?: PassiveTreeData | null
+): AttributeRebalancePlan {
+  const c = computeBuildConstraints(build, weaponSet, treeData);
+  const current: AttributeTotals = {
+    str: c.attributes.str,
+    dex: c.attributes.dex,
+    int: c.attributes.int,
+  };
+
+  // Start from PoB2 reqs (if present), then raise with highest equipped gem requirements
+  const req: AttributeTotals = {
+    str: c.attributes.reqStr ?? 0,
+    dex: c.attributes.reqDex ?? 0,
+    int: c.attributes.reqInt ?? 0,
+  };
+  const reqSource: Record<AttributeChoice, string> = {
+    str: c.attributes.reqStr !== null ? 'requisitos PoB2' : 'gemas equipadas',
+    dex: c.attributes.reqDex !== null ? 'requisitos PoB2' : 'gemas equipadas',
+    int: c.attributes.reqInt !== null ? 'requisitos PoB2' : 'gemas equipadas',
+  };
+
+  for (const skill of build.skills) {
+    if (getBasicOrWeaponInnateInfo(skill.name)) continue;
+    const entry = lookupGem(skill.name);
+    if (!entry) continue;
+    const gReq = estimateGemAttributeReq(entry, skill.level);
+    if (gReq.str > req.str) {
+      req.str = gReq.str;
+      reqSource.str = `${skill.name} Lv${skill.level}`;
+    }
+    if (gReq.dex > req.dex) {
+      req.dex = gReq.dex;
+      reqSource.dex = `${skill.name} Lv${skill.level}`;
+    }
+    if (gReq.int > req.int) {
+      req.int = gReq.int;
+      reqSource.int = `${skill.name} Lv${skill.level}`;
+    }
+  }
+
+  const attrs: AttributeChoice[] = ['str', 'dex', 'int'];
+  const deficits: AttributeRebalanceDeficit[] = [];
+  const surpluses: AttributeRebalanceSurplus[] = [];
+
+  for (const a of attrs) {
+    const diff = current[a] - req[a];
+    if (req[a] > 0 && diff < 0) {
+      deficits.push({
+        attr: a,
+        current: current[a],
+        required: req[a],
+        missing: Math.abs(diff),
+        source: reqSource[a],
+      });
+    } else if (diff >= 10) {
+      surpluses.push({
+        attr: a,
+        current: current[a],
+        required: req[a],
+        slack: diff,
+      });
+    }
+  }
+
+  if (deficits.length === 0) {
+    return {
+      needed: false,
+      summary: 'Todos los requisitos de STR/DEX/INT están cubiertos con los nodos actuales.',
+      deficits: [],
+      surpluses,
+      swaps: [],
+      netDelta: { str: 0, dex: 0, int: 0 },
+      projected: { ...current },
+    };
+  }
+
+  // Gather mutable +5 travel nodes from attributeSelections
+  const attrSelections = build.passiveTree.attributeSelections ?? {};
+  const nodesByAttr: Record<AttributeChoice, number[]> = { str: [], dex: [], int: [] };
+  for (const [idStr, choice] of Object.entries(attrSelections)) {
+    const nodeId = Number(idStr);
+    if (!Number.isFinite(nodeId) || nodeId <= 0) continue;
+    if (choice === 'str' || choice === 'dex' || choice === 'int') {
+      nodesByAttr[choice].push(nodeId);
+    }
+  }
+
+  const swaps: AttributeRebalanceSwap[] = [];
+  const projected: AttributeTotals = { ...current };
+  const remainingSlack: Record<AttributeChoice, number> = {
+    str: Math.max(0, current.str - req.str),
+    dex: Math.max(0, current.dex - req.dex),
+    int: Math.max(0, current.int - req.int),
+  };
+
+  for (const def of deficits) {
+    let stillMissing = def.missing;
+    // Always draw first from the attribute with the largest surplus (>= 5 slack)
+    while (stillMissing > 0) {
+      const donor = attrs
+        .filter((a) => a !== def.attr && remainingSlack[a] >= 5 && nodesByAttr[a].length > 0)
+        .sort((a, b) => remainingSlack[b] - remainingSlack[a])[0];
+      if (!donor) break;
+
+      const nodeId = nodesByAttr[donor].pop()!;
+      swaps.push({ nodeId, from: donor, to: def.attr, amount: 5 });
+      remainingSlack[donor] -= 5;
+      projected[donor] -= 5;
+      projected[def.attr] += 5;
+      stillMissing -= 5;
+    }
+  }
+
+  const netDelta: AttributeTotals = {
+    str: projected.str - current.str,
+    dex: projected.dex - current.dex,
+    int: projected.int - current.int,
+  };
+
+  const parts: string[] = [];
+  if (swaps.length > 0) {
+    const deltaBits = attrs
+      .filter((a) => netDelta[a] !== 0)
+      .map((a) => `${netDelta[a] > 0 ? '+' : ''}${netDelta[a]} ${a.toUpperCase()}`);
+    parts.push(`Cambia ${swaps.length} nodo(s) +5 (${deltaBits.join(' / ')}) sin gastar puntos extra.`);
+  } else {
+    parts.push('Hay déficit de atributos, pero no hay suficientes nodos +5 de sobra para rebalancear sin tocar equipo.');
+  }
+
+  return {
+    needed: true,
+    summary: parts.join(' '),
+    deficits,
+    surpluses,
+    swaps,
+    netDelta,
+    projected,
+  };
 }

@@ -1,4 +1,4 @@
-import { Coins, Hammer, Shield, Sparkles, TrendingUp, User } from 'lucide-react';
+import { Coins, Hammer, Shield, Sparkles, TrendingUp, User, Wrench } from 'lucide-react';
 import { useBuildStore } from '@/store/useBuildStore';
 import type { AppSection } from '@/types';
 
@@ -40,6 +40,12 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Price Overlay',
     subtitle: 'Precio NPC vs Mercado',
     icon: Coins,
+  },
+  {
+    id: 'tools',
+    label: 'Herramientas',
+    subtitle: 'Regex, F6 y Div/h',
+    icon: Wrench,
   },
 ];
 

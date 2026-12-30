@@ -3,6 +3,8 @@ import type {
   AiAnalysisReport,
   AiAnalyzeRequest,
   AiChatRequest,
+  AiChatStepRequest,
+  AiChatStepResponse,
   AiProvider,
   AiSettingsPublic,
   AiSettingsUpdate,
@@ -29,7 +31,8 @@ export type AppSection =
   | 'optimizer'
   | 'crafting'
   | 'market'
-  | 'price_overlay';
+  | 'price_overlay'
+  | 'tools';
 
 export interface IpcResult<T> {
   ok: boolean;
@@ -104,6 +107,7 @@ export interface Poe2ApiBridge {
     saveReport: (report: AiAnalysisReport) => Promise<IpcResult<AiAnalysisReport>>;
     analyze: (request: AiAnalyzeRequest) => Promise<IpcResult<AiAnalysisReport>>;
     chat: (request: AiChatRequest) => Promise<IpcResult<{ reply: string; provider: AiProvider; model: string }>>;
+    chatStep: (request: AiChatStepRequest) => Promise<IpcResult<AiChatStepResponse>>;
     transcribeAudio: (params: {
       audioBase64: string;
       mimeType: string;
@@ -152,4 +156,87 @@ export interface Poe2ApiBridge {
     readBuildFile: (filePath: string) => Promise<IpcResult<{ name: string; content: string }>>;
     decodeCode: (code: string) => Promise<IpcResult<string>>;
   };
+  tracker?: {
+    getState: () => Promise<IpcResult<SessionTrackerState>>;
+    start: () => Promise<IpcResult<SessionTrackerState>>;
+    stop: () => Promise<IpcResult<SessionTrackerState>>;
+    reset: () => Promise<IpcResult<SessionTrackerState>>;
+    pickLogFile: () => Promise<IpcResult<SessionTrackerState | null>>;
+    onUpdate: (callback: (state: SessionTrackerState) => void) => () => void;
+  };
+  cheatsheet?: {
+    toggle: () => Promise<IpcResult<{ visible: boolean; shortcut: string; registered: boolean }>>;
+    hide: () => Promise<IpcResult<boolean>>;
+    getState: () => Promise<IpcResult<{ visible: boolean; shortcut: string; registered: boolean }>>;
+    setShortcut: (accelerator: string) => Promise<IpcResult<{ shortcut: string; registered: boolean }>>;
+  };
+  perf?: {
+    detect: (customConfigPath?: string | null) => Promise<IpcResult<PerformanceEnvironmentDto>>;
+    pickConfig: () => Promise<IpcResult<PerformanceEnvironmentDto | null>>;
+    applySettings: (params: {
+      configPath: string;
+      settings: Record<string, string>;
+    }) => Promise<IpcResult<{ updatedKeys: string[]; env: PerformanceEnvironmentDto }>>;
+    restoreBackup: (configPath: string) => Promise<IpcResult<PerformanceEnvironmentDto>>;
+    clearShaderCache: (configPath?: string | null) => Promise<IpcResult<{ freedMb: number; removedDirs: string[]; skippedLocked?: number; env: PerformanceEnvironmentDto }>>;
+  };
+}
+
+export interface SystemHardwareDto {
+  cpuModel: string;
+  cpuCores: number;
+  cpuThreads: number;
+  totalRamGb: number;
+  freeRamGb: number;
+  ramUsedPct: number;
+  gpuName: string;
+  vramGb: number | null;
+  vramSource: 'nvidia-smi' | 'inferred' | 'unknown';
+}
+
+export interface CacheLocationDto {
+  id: string;
+  label: string;
+  path: string;
+  sizeMb: number;
+  kind: 'poe2' | 'nvidia' | 'amd' | 'd3d';
+}
+
+export interface Poe2ConfigSnapshotDto {
+  found: boolean;
+  configPath: string | null;
+  gameRunning: boolean;
+  hasBackup: boolean;
+  backupAt: string | null;
+  settings: Record<string, string>;
+  shaderCacheMb: number;
+  cacheLocations: CacheLocationDto[];
+}
+
+export interface PerformanceEnvironmentDto {
+  hardware: SystemHardwareDto;
+  config: Poe2ConfigSnapshotDto;
+}
+
+export interface SessionTrackerEvent {
+  id: string;
+  timestamp: string;
+  kind: 'area' | 'death' | 'level_up';
+  label: string;
+  area?: string;
+}
+
+export interface SessionTrackerState {
+  running: boolean;
+  logPath: string | null;
+  logFound: boolean;
+  startedAt: string | null;
+  elapsedSeconds: number;
+  currentArea: string | null;
+  currentAreaEnteredAt: string | null;
+  mapsCompleted: number;
+  avgMapSeconds: number;
+  deaths: number;
+  levelUps: number;
+  events: SessionTrackerEvent[];
 }
